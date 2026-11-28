@@ -299,3 +299,52 @@ class KioskMultiCurrencyCrossRateTests(TestCase):
         self.assertEqual(tx.monto_destino, Decimal('100.00'))
         self.assertTrue(tx.has_kude)
 
+    def test_kiosk_quote_direct_foreign_pair_ignores_pyg_fixed_fee(self):
+        """
+        Verifica que en pares extranjeros directos (ej. EUR -> USD) o inversos (USD -> EUR)
+        el fixed_fee configurado en PYG (ej. 5000 Gs) no se reste como si fuera USD/EUR.
+        """
+        self.comm_min.commission_percentage = Decimal('1.50')
+        self.comm_min.fixed_fee = Decimal('5000.00')
+        self.comm_min.save()
+
+        now = timezone.now()
+        ExchangeRate.objects.create(
+            base_currency=self.eur,
+            target_currency=self.usd,
+            buy_rate=Decimal('1.0750'),
+            sell_rate=Decimal('1.0950'),
+            valid_from=now - timezone.timedelta(days=1),
+            is_active=True,
+        )
+
+        # Directo EUR -> USD (mode=source) con 100 EUR
+        resp_dir = self.client.get(reverse('kiosk:api_quote'), {
+            'source_currency': 'EUR',
+            'target_currency': 'USD',
+            'amount': '100',
+            'amount_mode': 'source',
+        })
+        self.assertEqual(resp_dir.status_code, 200)
+        data_dir = resp_dir.json()
+        self.assertTrue(data_dir['success'])
+        self.assertFalse(data_dir['is_cross_rate'])
+        # 100 * 1.075 = 107.50; 1.5% = 1.61; neto = 105.89 USD (sin restar 5000 USD)
+        self.assertEqual(Decimal(data_dir['comision']), Decimal('1.61'))
+        self.assertEqual(Decimal(data_dir['monto_destino']), Decimal('105.89'))
+
+        # Inverso USD -> EUR (mode=target) pidiendo recibir 100 EUR
+        resp_inv = self.client.get(reverse('kiosk:api_quote'), {
+            'source_currency': 'USD',
+            'target_currency': 'EUR',
+            'amount': '100',
+            'amount_mode': 'target',
+        })
+        self.assertEqual(resp_inv.status_code, 200)
+        data_inv = resp_inv.json()
+        self.assertTrue(data_inv['success'])
+        self.assertFalse(data_inv['is_cross_rate'])
+        # 100 * 1.095 = 109.50; +1.5% = 1.64; origen = 111.14 USD (sin sumar 5000 USD)
+        self.assertEqual(Decimal(data_inv['comision']), Decimal('1.64'))
+        self.assertEqual(Decimal(data_inv['monto_origen']), Decimal('111.14'))
+

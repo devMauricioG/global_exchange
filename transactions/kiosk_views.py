@@ -279,7 +279,7 @@ class KioskQuoteResolver:
         # Caso 1: Tasa directa source -> target (cliente entrega source / SELL)
         # ------------------------------------------------------------------
         if direct_rate:
-            if mode == 'source':
+            if mode == 'source' and target_curr.code == 'PYG':
                 quotation = RateCalculationService.calculate_quotation(
                     exchange_rate=direct_rate,
                     segment_or_customer=cliente or segment,
@@ -295,6 +295,29 @@ class KioskQuoteResolver:
                 tasa_neta = quotation['final_effective_rate']
                 comision = quotation['total_commission']
                 limits_data = quotation.get('limits', {})
+            elif mode == 'source':
+                # En pares extranjeros directos (ej. EUR -> USD), no aplicar fixed_fee pensado en PYG
+                eff_buy, _ = cls._effective_leg_rates(direct_rate, spread_discount_pct)
+                monto_origen = amount.quantize(src_quantize, rounding=ROUND_HALF_UP)
+                gross_target = (monto_origen * eff_buy).quantize(tgt_quantize, rounding=ROUND_HALF_UP)
+                comision = ((gross_target * comm_pct) / Decimal('100.00')).quantize(
+                    tgt_quantize, rounding=ROUND_HALF_UP
+                )
+                monto_destino = max(Decimal('0.00'), gross_target - comision).quantize(
+                    tgt_quantize, rounding=ROUND_HALF_UP
+                )
+                tasa_base = direct_rate.buy_rate.quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+                tasa_neta = (
+                    (monto_destino / monto_origen).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+                    if monto_origen > 0 else eff_buy
+                )
+                limits_data = OperationLimitValidationService.validate_operation_amount(
+                    segment_or_customer=cliente or segment,
+                    currency=source_curr,
+                    amount=monto_origen,
+                    cliente=cliente,
+                    raise_exception=raise_on_limit_violation,
+                )
             else:
                 eff_buy, _ = cls._effective_leg_rates(direct_rate, spread_discount_pct)
                 applied_fixed = fixed_fee if target_curr.code == 'PYG' else Decimal('0.00')
@@ -377,7 +400,7 @@ class KioskQuoteResolver:
         # Caso 2: Tasa inversa target -> source (cliente entrega source / BUY)
         # ------------------------------------------------------------------
         if inverse_rate:
-            if mode == 'target':
+            if mode == 'target' and source_curr.code == 'PYG':
                 quotation = RateCalculationService.calculate_quotation(
                     exchange_rate=inverse_rate,
                     segment_or_customer=cliente or segment,
@@ -393,6 +416,27 @@ class KioskQuoteResolver:
                 tasa_neta = quotation['final_effective_rate']
                 comision = quotation['total_commission']
                 limits_data = quotation.get('limits', {})
+            elif mode == 'target':
+                # En pares extranjeros inversos (ej. USD -> EUR), no aplicar fixed_fee pensado en PYG
+                _, eff_sell = cls._effective_leg_rates(inverse_rate, spread_discount_pct)
+                monto_destino = amount.quantize(tgt_quantize, rounding=ROUND_HALF_UP)
+                gross_source = (monto_destino * eff_sell).quantize(src_quantize, rounding=ROUND_HALF_UP)
+                comision = ((gross_source * comm_pct) / Decimal('100.00')).quantize(
+                    src_quantize, rounding=ROUND_HALF_UP
+                )
+                monto_origen = (gross_source + comision).quantize(src_quantize, rounding=ROUND_HALF_UP)
+                tasa_base = inverse_rate.sell_rate.quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+                tasa_neta = (
+                    (monto_origen / monto_destino).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+                    if monto_destino > 0 else eff_sell
+                )
+                limits_data = OperationLimitValidationService.validate_operation_amount(
+                    segment_or_customer=cliente or segment,
+                    currency=target_curr,
+                    amount=monto_destino,
+                    cliente=cliente,
+                    raise_exception=raise_on_limit_violation,
+                )
             else:
                 _, eff_sell = cls._effective_leg_rates(inverse_rate, spread_discount_pct)
                 applied_fixed = fixed_fee if source_curr.code == 'PYG' else Decimal('0.00')
