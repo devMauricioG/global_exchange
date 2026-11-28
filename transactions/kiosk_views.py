@@ -10,14 +10,15 @@ Provee:
 5. `KioskTransactApiView`: Formalización y liquidación express con emisión inmediata de KuDE.
 """
 
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import uuid
 
 from django.core.exceptions import ValidationError
 from django.db import transaction as db_transaction
+from django.db.models import Q
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
@@ -27,7 +28,7 @@ from django.views import View
 from customers.models import Cliente
 from payments.models import EntidadFinanciera, PaymentMethod, ReceivingMethod
 from rates.models import Currency, ExchangeRate, OperationLimit
-from rates.services import RateCalculationService
+from rates.services import OperationLimitValidationService, RateCalculationService
 from .facturasegura_client import (
     FacturaSeguraClient,
     FacturaSeguraError,
@@ -102,36 +103,542 @@ def get_or_create_kiosk_methods(cliente: Cliente) -> tuple[PaymentMethod, Receiv
     return medio_pago, medio_acred
 
 
+class KioskQuoteResolver:
+    """
+    Motor de resolución de cotizaciones directas y cruzadas multidivisa para Kiosco (SCRUM-136).
+
+    Soporta:
+    - Pares directos (``source -> target`` o inverso ``target -> source``).
+    - Cotizaciones cruzadas vía moneda pivote (priorizando ``PYG`` y evaluando cualquier
+      divisa intermedia activa como ``USD`` o ``EUR`` cuando no exista tasa directa).
+    - Modo de entrada por monto origen (``amount_mode='source'``) o destino (``amount_mode='target'``).
+    - Compatibilidad completa con el contrato legado ``currency`` + ``operation_type`` ('BUY'/'SELL').
+    """
+
+    RATE_QUANTIZE = Decimal('0.000001')
+
+    @classmethod
+    def _quantize_for_currency(cls, currency: Currency) -> Decimal:
+        places = min(int(getattr(currency, 'decimals', 2) or 0), 2)
+        return Decimal('10') ** -places
+
+    @classmethod
+    def _effective_leg_rates(cls, rate: ExchangeRate, spread_discount_pct: Decimal) -> Tuple[Decimal, Decimal]:
+        """Retorna ``(effective_buy, effective_sell)`` aplicando bonificación de spread por segmento."""
+        buy_rate = rate.buy_rate
+        sell_rate = rate.sell_rate
+        spread = rate.spread
+        if spread_discount_pct > Decimal('0.00'):
+            effective_spread = (spread * (Decimal('1.00') - (spread_discount_pct / Decimal('100.00')))).quantize(
+                cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP
+            )
+            half_benefit = ((spread - effective_spread) / Decimal('2.00')).quantize(
+                cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP
+            )
+            eff_buy = min(sell_rate, (buy_rate + half_benefit).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP))
+            eff_sell = max(buy_rate, (sell_rate - half_benefit).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP))
+        else:
+            eff_buy = buy_rate.quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+            eff_sell = sell_rate.quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+        return eff_buy, eff_sell
+
+    @classmethod
+    def _resolve_pivot_leg(
+        cls,
+        curr: Currency,
+        pivot: Currency,
+        direction: str,
+        spread_discount_pct: Decimal,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Resuelve una pierna de conversión respecto a la moneda pivote.
+
+        :param direction: ``'to_pivot'`` (cliente vende ``curr``, recibe ``pivot``) o
+                          ``'from_pivot'`` (cliente entrega ``pivot``, compra ``curr``).
+        :return: Diccionario con ``rate_obj``, ``official_pivot_per_curr`` y ``effective_pivot_per_curr``,
+                 o ``None`` si no existe tasa activa entre ``curr`` y ``pivot``.
+        """
+        direct = RateCalculationService.get_latest_exchange_rate(curr, pivot)
+        if direct:
+            eff_buy, eff_sell = cls._effective_leg_rates(direct, spread_discount_pct)
+            if direction == 'to_pivot':
+                return {
+                    'rate_obj': direct,
+                    'official_pivot_per_curr': direct.buy_rate,
+                    'effective_pivot_per_curr': eff_buy,
+                    'display_label': f"1 {curr.code} = {eff_buy} {pivot.code}",
+                }
+            return {
+                'rate_obj': direct,
+                'official_pivot_per_curr': direct.sell_rate,
+                'effective_pivot_per_curr': eff_sell,
+                'display_label': f"1 {curr.code} = {eff_sell} {pivot.code}",
+            }
+
+        inverse = RateCalculationService.get_latest_exchange_rate(pivot, curr)
+        if inverse:
+            eff_buy, eff_sell = cls._effective_leg_rates(inverse, spread_discount_pct)
+            if direction == 'to_pivot' and eff_sell > Decimal('0'):
+                off_val = (Decimal('1') / inverse.sell_rate).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+                eff_val = (Decimal('1') / eff_sell).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+                return {
+                    'rate_obj': inverse,
+                    'official_pivot_per_curr': off_val,
+                    'effective_pivot_per_curr': eff_val,
+                    'display_label': f"1 {curr.code} = {eff_val} {pivot.code}",
+                }
+            if direction == 'from_pivot' and eff_buy > Decimal('0'):
+                off_val = (Decimal('1') / inverse.buy_rate).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+                eff_val = (Decimal('1') / eff_buy).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+                return {
+                    'rate_obj': inverse,
+                    'official_pivot_per_curr': off_val,
+                    'effective_pivot_per_curr': eff_val,
+                    'display_label': f"1 {curr.code} = {eff_val} {pivot.code}",
+                }
+        return None
+
+    @classmethod
+    def _format_limits(cls, limits_data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        limits_data = limits_data or {}
+        return {
+            'is_valid': limits_data.get('is_valid', True),
+            'errors': limits_data.get('errors', []),
+            'warnings': limits_data.get('warnings', []),
+            'min_amount': str(limits_data.get('monto_minimo', '0.00')),
+            'max_amount': str(limits_data.get('monto_maximo', '0.00')),
+        }
+
+    @classmethod
+    def calculate(
+        cls,
+        *,
+        source_code: Optional[str] = None,
+        target_code: Optional[str] = None,
+        legacy_currency_code: Optional[str] = None,
+        op_type: str = 'BUY',
+        amount: Decimal = Decimal('100'),
+        amount_mode: Optional[str] = None,
+        cliente: Optional[Cliente] = None,
+        raise_on_limit_violation: bool = False,
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[str], int]:
+        """
+        Calcula la cotización directa o cruzada entre cualquier divisa origen y destino activa.
+
+        Retorna ``(payload, error_message, http_status)``.
+        """
+        if amount <= Decimal('0'):
+            return None, 'El monto debe ser estrictamente positivo.', 400
+
+        op_norm = (op_type or 'BUY').upper().strip()
+        if op_norm not in ('BUY', 'SELL'):
+            op_norm = 'BUY'
+
+        dynamic_mode = bool(source_code and target_code)
+        if dynamic_mode:
+            src_code = source_code.upper().strip()
+            tgt_code = target_code.upper().strip()
+            mode = (amount_mode or 'source').lower().strip()
+            if mode not in ('source', 'target'):
+                mode = 'source'
+        else:
+            foreign_code = (legacy_currency_code or 'USD').upper().strip()
+            if op_norm == 'BUY':
+                src_code = 'PYG'
+                tgt_code = foreign_code
+                mode = 'target' if amount_mode is None else amount_mode.lower().strip()
+            else:
+                src_code = foreign_code
+                tgt_code = 'PYG'
+                mode = 'source' if amount_mode is None else amount_mode.lower().strip()
+
+        if src_code == tgt_code:
+            return None, 'La divisa origen y la divisa destino deben ser distintas.', 400
+
+        source_curr = Currency.objects.filter(code=src_code, is_active=True).first()
+        if not source_curr:
+            return None, f'La divisa origen {src_code} no existe o está inactiva.', 404
+
+        target_curr = Currency.objects.filter(code=tgt_code, is_active=True).first()
+        if not target_curr:
+            return None, f'La divisa destino {tgt_code} no existe o está inactiva.', 404
+
+        segment = cliente.segmentacion if cliente else Cliente.Segmentacion.MINORISTA
+        commission_rule = RateCalculationService.get_commission_rule(cliente or segment)
+        comm_pct = commission_rule.commission_percentage or Decimal('0.00')
+        fixed_fee = commission_rule.fixed_fee or Decimal('0.00')
+        spread_discount_pct = commission_rule.spread_discount_percentage or Decimal('0.00')
+
+        src_quantize = cls._quantize_for_currency(source_curr)
+        tgt_quantize = cls._quantize_for_currency(target_curr)
+
+        direct_rate = RateCalculationService.get_latest_exchange_rate(source_curr, target_curr)
+        inverse_rate = None if direct_rate else RateCalculationService.get_latest_exchange_rate(target_curr, source_curr)
+
+        # ------------------------------------------------------------------
+        # Caso 1: Tasa directa source -> target (cliente entrega source / SELL)
+        # ------------------------------------------------------------------
+        if direct_rate:
+            if mode == 'source':
+                quotation = RateCalculationService.calculate_quotation(
+                    exchange_rate=direct_rate,
+                    segment_or_customer=cliente or segment,
+                    amount=amount,
+                    operation_type='SELL',
+                    is_source_base=True,
+                    validate_limits=True,
+                    raise_on_limit_violation=raise_on_limit_violation,
+                )
+                monto_origen = quotation['base_amount']
+                monto_destino = quotation['net_target_amount']
+                tasa_base = quotation['official_rate']
+                tasa_neta = quotation['final_effective_rate']
+                comision = quotation['total_commission']
+                limits_data = quotation.get('limits', {})
+            else:
+                eff_buy, _ = cls._effective_leg_rates(direct_rate, spread_discount_pct)
+                applied_fixed = fixed_fee if target_curr.code == 'PYG' else Decimal('0.00')
+                denom = Decimal('1.00') - (comm_pct / Decimal('100.00'))
+                if denom <= Decimal('0'):
+                    return None, 'Configuración de comisión porcentual inválida.', 400
+                monto_destino = amount.quantize(tgt_quantize, rounding=ROUND_HALF_UP)
+                gross_target = ((monto_destino + applied_fixed) / denom).quantize(tgt_quantize, rounding=ROUND_HALF_UP)
+                monto_origen = (gross_target / eff_buy).quantize(src_quantize, rounding=ROUND_HALF_UP)
+                comision = max(Decimal('0.00'), gross_target - monto_destino).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                tasa_base = direct_rate.buy_rate.quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+                tasa_neta = (
+                    (monto_destino / monto_origen).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+                    if monto_origen > 0 else eff_buy
+                )
+                limits_data = OperationLimitValidationService.validate_operation_amount(
+                    segment_or_customer=cliente or segment,
+                    currency=source_curr,
+                    amount=monto_origen,
+                    cliente=cliente,
+                    raise_exception=raise_on_limit_violation,
+                )
+
+            inverse_val = (
+                (monto_origen / monto_destino).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+                if monto_destino > 0 else Decimal('0')
+            )
+            payload = {
+                'success': True,
+                'base_currency': direct_rate.base_currency.code,
+                'base_symbol': direct_rate.base_currency.symbol,
+                'target_currency': direct_rate.target_currency.code,
+                'target_symbol': direct_rate.target_currency.symbol,
+                'source_currency': source_curr.code,
+                'source_name': source_curr.name,
+                'source_symbol': source_curr.symbol,
+                'source_decimals': source_curr.decimals,
+                'target_currency_code': target_curr.code,
+                'target_name': target_curr.name,
+                'target_decimals': target_curr.decimals,
+                'operation_type': 'SELL',
+                'amount_mode': mode,
+                'amount_input': str(amount),
+                'buy_rate': str(direct_rate.buy_rate),
+                'sell_rate': str(direct_rate.sell_rate),
+                'tasa_base': str(tasa_base),
+                'comision': str(comision),
+                'comision_tx': comision.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+                'comision_currency': target_curr.code,
+                'tasa_neta': str(tasa_neta),
+                'cross_rate': str(tasa_neta),
+                'inverse_rate': str(inverse_val),
+                'rate_unit_label': f"1 {source_curr.code} = {tasa_neta} {target_curr.code}",
+                'is_cross_rate': False,
+                'pivot_currency': None,
+                'rate_route': f"{source_curr.code} → {target_curr.code}",
+                'legs': [],
+                'monto_origen': str(monto_origen),
+                'monto_destino': str(monto_destino),
+                'moneda_origen': source_curr.code,
+                'moneda_destino': target_curr.code,
+                'segment': segment,
+                'limits': cls._format_limits(limits_data),
+                # Campos internos para persistencia de Transaction
+                '_tx_tipo_operacion': Transaction.TipoOperacion.VENTA,
+                '_tx_base_currency': source_curr,
+                '_tx_target_currency': target_curr,
+                '_tx_exchange_rate': direct_rate,
+                '_source_curr': source_curr,
+                '_target_curr': target_curr,
+                '_monto_origen_dec': monto_origen.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+                '_monto_destino_dec': monto_destino.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+                '_tasa_base_dec': Decimal(str(tasa_base)).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP),
+                '_tasa_neta_dec': Decimal(str(tasa_neta)).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP),
+                '_comision_dec': Decimal(str(comision)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+            }
+            return payload, None, 200
+
+        # ------------------------------------------------------------------
+        # Caso 2: Tasa inversa target -> source (cliente entrega source / BUY)
+        # ------------------------------------------------------------------
+        if inverse_rate:
+            if mode == 'target':
+                quotation = RateCalculationService.calculate_quotation(
+                    exchange_rate=inverse_rate,
+                    segment_or_customer=cliente or segment,
+                    amount=amount,
+                    operation_type='BUY',
+                    is_source_base=True,
+                    validate_limits=True,
+                    raise_on_limit_violation=raise_on_limit_violation,
+                )
+                monto_origen = quotation['net_target_amount']
+                monto_destino = quotation['base_amount']
+                tasa_base = quotation['official_rate']
+                tasa_neta = quotation['final_effective_rate']
+                comision = quotation['total_commission']
+                limits_data = quotation.get('limits', {})
+            else:
+                _, eff_sell = cls._effective_leg_rates(inverse_rate, spread_discount_pct)
+                applied_fixed = fixed_fee if source_curr.code == 'PYG' else Decimal('0.00')
+                monto_origen = amount.quantize(src_quantize, rounding=ROUND_HALF_UP)
+                net_after_fixed = max(Decimal('0.00'), monto_origen - applied_fixed)
+                gross_source = (net_after_fixed / (Decimal('1.00') + (comm_pct / Decimal('100.00')))).quantize(
+                    src_quantize, rounding=ROUND_HALF_UP
+                )
+                comision = max(Decimal('0.00'), monto_origen - gross_source).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                monto_destino = (gross_source / eff_sell).quantize(tgt_quantize, rounding=ROUND_HALF_UP)
+                tasa_base = inverse_rate.sell_rate.quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+                tasa_neta = (
+                    (monto_origen / monto_destino).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+                    if monto_destino > 0 else eff_sell
+                )
+                limits_data = OperationLimitValidationService.validate_operation_amount(
+                    segment_or_customer=cliente or segment,
+                    currency=target_curr,
+                    amount=monto_destino,
+                    cliente=cliente,
+                    raise_exception=raise_on_limit_violation,
+                )
+
+            cross_val = (
+                (monto_destino / monto_origen).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+                if monto_origen > 0 else Decimal('0')
+            )
+            payload = {
+                'success': True,
+                'base_currency': inverse_rate.base_currency.code,
+                'base_symbol': inverse_rate.base_currency.symbol,
+                'target_currency': inverse_rate.target_currency.code,
+                'target_symbol': inverse_rate.target_currency.symbol,
+                'source_currency': source_curr.code,
+                'source_name': source_curr.name,
+                'source_symbol': source_curr.symbol,
+                'source_decimals': source_curr.decimals,
+                'target_currency_code': target_curr.code,
+                'target_name': target_curr.name,
+                'target_decimals': target_curr.decimals,
+                'operation_type': 'BUY',
+                'amount_mode': mode,
+                'amount_input': str(amount),
+                'buy_rate': str(inverse_rate.buy_rate),
+                'sell_rate': str(inverse_rate.sell_rate),
+                'tasa_base': str(tasa_base),
+                'comision': str(comision),
+                'comision_tx': comision.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+                'comision_currency': source_curr.code,
+                'tasa_neta': str(tasa_neta),
+                'cross_rate': str(cross_val),
+                'inverse_rate': str(tasa_neta),
+                'rate_unit_label': f"1 {target_curr.code} = {tasa_neta} {source_curr.code}",
+                'is_cross_rate': False,
+                'pivot_currency': None,
+                'rate_route': f"{source_curr.code} → {target_curr.code}",
+                'legs': [],
+                'monto_origen': str(monto_origen),
+                'monto_destino': str(monto_destino),
+                'moneda_origen': source_curr.code,
+                'moneda_destino': target_curr.code,
+                'segment': segment,
+                'limits': cls._format_limits(limits_data),
+                '_tx_tipo_operacion': Transaction.TipoOperacion.COMPRA,
+                '_tx_base_currency': target_curr,
+                '_tx_target_currency': source_curr,
+                '_tx_exchange_rate': inverse_rate,
+                '_source_curr': source_curr,
+                '_target_curr': target_curr,
+                '_monto_origen_dec': monto_origen.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+                '_monto_destino_dec': monto_destino.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+                '_tasa_base_dec': Decimal(str(tasa_base)).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP),
+                '_tasa_neta_dec': Decimal(str(tasa_neta)).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP),
+                '_comision_dec': Decimal(str(comision)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+            }
+            return payload, None, 200
+
+        # ------------------------------------------------------------------
+        # Caso 3: Cotización Cruzada (Cross-Rate) vía Moneda Pivote
+        # ------------------------------------------------------------------
+        active_pivots = list(Currency.objects.filter(is_active=True).exclude(code__in=[src_code, tgt_code]))
+        # Priorizar PYG como pivote natural en Paraguay, luego USD/EUR, luego el resto
+        pivot_priority = {'PYG': 0, 'USD': 1, 'EUR': 2}
+        active_pivots.sort(key=lambda c: (pivot_priority.get(c.code, 99), c.code))
+
+        chosen_pivot = None
+        leg1 = None
+        leg2 = None
+        for pivot_curr in active_pivots:
+            l1 = cls._resolve_pivot_leg(source_curr, pivot_curr, 'to_pivot', spread_discount_pct)
+            l2 = cls._resolve_pivot_leg(target_curr, pivot_curr, 'from_pivot', spread_discount_pct) if l1 else None
+            if l1 and l2:
+                chosen_pivot = pivot_curr
+                leg1 = l1
+                leg2 = l2
+                break
+
+        if not chosen_pivot or not leg1 or not leg2:
+            return (
+                None,
+                f'No existe cotización vigente ni ruta de cambio cruzado disponible para {src_code}/{tgt_code}.',
+                404,
+            )
+
+        off_src_to_piv = leg1['official_pivot_per_curr']
+        eff_src_to_piv = leg1['effective_pivot_per_curr']
+        off_tgt_per_piv = leg2['official_pivot_per_curr']
+        eff_tgt_per_piv = leg2['effective_pivot_per_curr']
+
+        if off_tgt_per_piv <= Decimal('0') or eff_tgt_per_piv <= Decimal('0') or eff_src_to_piv <= Decimal('0'):
+            return None, f'Las tasas vigentes para {src_code}/{tgt_code} no permiten conversión.', 400
+
+        official_cross = (off_src_to_piv / off_tgt_per_piv).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+        eff_cross = (eff_src_to_piv / eff_tgt_per_piv).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+
+        applied_fixed_piv = fixed_fee if chosen_pivot.code == 'PYG' else Decimal('0.00')
+        pivot_quantize = cls._quantize_for_currency(chosen_pivot)
+
+        if mode == 'source':
+            monto_origen = amount.quantize(src_quantize, rounding=ROUND_HALF_UP)
+            pivot_gross = monto_origen * eff_src_to_piv
+            comm_pivot = ((pivot_gross * comm_pct / Decimal('100.00')) + applied_fixed_piv).quantize(
+                pivot_quantize, rounding=ROUND_HALF_UP
+            )
+            pivot_net = max(Decimal('0.00'), pivot_gross - comm_pivot)
+            monto_destino = (pivot_net / eff_tgt_per_piv).quantize(tgt_quantize, rounding=ROUND_HALF_UP)
+        else:
+            monto_destino = amount.quantize(tgt_quantize, rounding=ROUND_HALF_UP)
+            pivot_needed = monto_destino * eff_tgt_per_piv
+            denom = Decimal('1.00') - (comm_pct / Decimal('100.00'))
+            if denom <= Decimal('0'):
+                return None, 'Configuración de comisión porcentual inválida.', 400
+            pivot_gross = ((pivot_needed + applied_fixed_piv) / denom).quantize(pivot_quantize, rounding=ROUND_HALF_UP)
+            comm_pivot = max(Decimal('0.00'), pivot_gross - pivot_needed).quantize(pivot_quantize, rounding=ROUND_HALF_UP)
+            monto_origen = (pivot_gross / eff_src_to_piv).quantize(src_quantize, rounding=ROUND_HALF_UP)
+
+        comision_destino = (comm_pivot / eff_tgt_per_piv).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        tasa_neta = (
+            (monto_destino / monto_origen).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+            if monto_origen > 0 else eff_cross
+        )
+        inverse_val = (
+            (monto_origen / monto_destino).quantize(cls.RATE_QUANTIZE, rounding=ROUND_HALF_UP)
+            if monto_destino > 0 else Decimal('0')
+        )
+
+        limits_data = OperationLimitValidationService.validate_operation_amount(
+            segment_or_customer=cliente or segment,
+            currency=source_curr,
+            amount=monto_origen,
+            cliente=cliente,
+            raise_exception=raise_on_limit_violation,
+        )
+
+        payload = {
+            'success': True,
+            'base_currency': source_curr.code,
+            'base_symbol': source_curr.symbol,
+            'target_currency': target_curr.code,
+            'target_symbol': target_curr.symbol,
+            'source_currency': source_curr.code,
+            'source_name': source_curr.name,
+            'source_symbol': source_curr.symbol,
+            'source_decimals': source_curr.decimals,
+            'target_currency_code': target_curr.code,
+            'target_name': target_curr.name,
+            'target_decimals': target_curr.decimals,
+            'operation_type': 'CROSS',
+            'amount_mode': mode,
+            'amount_input': str(amount),
+            'buy_rate': str(eff_cross),
+            'sell_rate': str(official_cross),
+            'tasa_base': str(official_cross),
+            'comision': str(comm_pivot),
+            'comision_tx': comision_destino,
+            'comision_currency': chosen_pivot.code,
+            'tasa_neta': str(tasa_neta),
+            'cross_rate': str(tasa_neta),
+            'inverse_rate': str(inverse_val),
+            'rate_unit_label': f"1 {source_curr.code} = {tasa_neta} {target_curr.code}",
+            'is_cross_rate': True,
+            'pivot_currency': chosen_pivot.code,
+            'rate_route': f"{source_curr.code} → {chosen_pivot.code} → {target_curr.code}",
+            'legs': [
+                {'from': source_curr.code, 'to': chosen_pivot.code, 'rate': str(eff_src_to_piv), 'label': leg1['display_label']},
+                {'from': chosen_pivot.code, 'to': target_curr.code, 'rate': str(eff_tgt_per_piv), 'label': leg2['display_label']},
+            ],
+            'monto_origen': str(monto_origen),
+            'monto_destino': str(monto_destino),
+            'moneda_origen': source_curr.code,
+            'moneda_destino': target_curr.code,
+            'segment': segment,
+            'limits': cls._format_limits(limits_data),
+            '_tx_tipo_operacion': Transaction.TipoOperacion.VENTA,
+            '_tx_base_currency': source_curr,
+            '_tx_target_currency': target_curr,
+            '_tx_exchange_rate': leg1['rate_obj'],
+            '_source_curr': source_curr,
+            '_target_curr': target_curr,
+            '_monto_origen_dec': monto_origen.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+            '_monto_destino_dec': monto_destino.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+            '_tasa_base_dec': official_cross,
+            '_tasa_neta_dec': tasa_neta,
+            '_comision_dec': comision_destino,
+        }
+        return payload, None, 200
+
+
 class KioskHomeView(View):
     """
-    Vista táctil simplificada /kiosk/ con layout dark-mode de alta legibilidad (SCRUM-121).
+    Vista táctil simplificada /kiosk/ con layout dark-mode de alta legibilidad (SCRUM-121 / SCRUM-136).
 
     Características ergonómicas:
     - Paleta dark-mode de alto contraste (#0b0f19, #111827, #38bdf8, #10b981) óptima para terminales.
-    - Botonera táctil de gran escala (touch-friendly targets > 56px).
-    - Tarjetas de selección rápida de divisas con cotización actual en vivo.
-    - Teclado numérico táctil interactivo en pantalla.
-    - Temporizador de seguridad con cuenta regresiva regresiva por inactividad.
+    - Selector dinámico multidivisa (cualquier moneda origen y destino activa) con botón de inversión (Swap).
+    - Cotización cruzada automática vía divisa pivote (PYG u otra moneda puente) con actualización reactiva.
+    - Teclado numérico táctil interactivo en pantalla con soporte decimal.
+    - Temporizador de seguridad con cuenta regresiva por inactividad.
     """
 
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         # Divisa local de referencia
         pyg_currency = Currency.objects.filter(code='PYG', is_active=True).first()
 
-        # Obtener divisas activas (excluyendo PYG)
-        currencies = Currency.objects.filter(is_active=True).exclude(code='PYG').order_by('code')
+        # Todas las divisas activas (para selector origen y destino dinámico)
+        all_currencies_qs = Currency.objects.filter(is_active=True).order_by('code')
 
-        # Obtener cotizaciones vigentes contra PYG
-        rates_data = []
+        # Divisas extranjeras activas (para tarjetas de referencia rápida contra PYG)
+        foreign_currencies = all_currencies_qs.exclude(code='PYG')
+
         now = timezone.now()
-        for curr in currencies:
-            rate = ExchangeRate.objects.filter(
-                base_currency=curr,
-                target_currency__code='PYG',
-                is_active=True,
-                valid_from__lte=now
-            ).order_by('-valid_from', '-created_at').first()
+        rates_data = []
+        rate_map_pyg: Dict[str, Dict[str, str]] = {}
 
+        for curr in foreign_currencies:
+            rate = (
+                ExchangeRate.objects.filter(
+                    base_currency=curr,
+                    target_currency__code='PYG',
+                    is_active=True,
+                    valid_from__lte=now,
+                )
+                .filter(Q(valid_to__isnull=True) | Q(valid_to__gte=now))
+                .order_by('-valid_from', '-created_at')
+                .first()
+            )
             if rate:
                 rates_data.append({
                     'currency': curr,
@@ -141,20 +648,53 @@ class KioskHomeView(View):
                     'symbol': curr.symbol,
                     'rate_id': rate.id,
                 })
+                rate_map_pyg[curr.code] = {
+                    'buy_rate': str(rate.buy_rate),
+                    'sell_rate': str(rate.sell_rate),
+                }
+
+        # Catálogo serializado para el selector reactivo multidivisa en frontend
+        currencies_catalog: List[Dict[str, Any]] = []
+        for curr in all_currencies_qs:
+            pyg_ref = rate_map_pyg.get(curr.code)
+            currencies_catalog.append({
+                'code': curr.code,
+                'name': curr.name,
+                'symbol': curr.symbol,
+                'decimals': curr.decimals,
+                'is_local': curr.code == 'PYG',
+                'buy_rate_pyg': pyg_ref['buy_rate'] if pyg_ref else ('1' if curr.code == 'PYG' else None),
+                'sell_rate_pyg': pyg_ref['sell_rate'] if pyg_ref else ('1' if curr.code == 'PYG' else None),
+            })
+
+        # Pares iniciales por defecto (PYG -> USD, o los dos primeros disponibles)
+        codes_available = [c['code'] for c in currencies_catalog]
+        if 'PYG' in codes_available and 'USD' in codes_available:
+            default_source, default_target = 'PYG', 'USD'
+        elif len(codes_available) >= 2:
+            default_source, default_target = codes_available[0], codes_available[1]
+        elif len(codes_available) == 1:
+            default_source, default_target = codes_available[0], codes_available[0]
+        else:
+            default_source, default_target = 'PYG', 'USD'
 
         context = {
             'rates_data': rates_data,
+            'all_currencies': currencies_catalog,
+            'currencies_json': json.dumps(currencies_catalog),
+            'default_source': default_source,
+            'default_target': default_target,
             'pyg_currency': pyg_currency,
             'default_timeout_seconds': 90,
             'warning_timeout_seconds': 20,
-            'current_time': timezone.now(),
+            'current_time': now,
         }
         return render(request, 'kiosk/kiosk_home.html', context)
 
 
 class KioskQuoteApiView(View):
     """
-    Endpoint AJAX/JSON para cotizaciones en tiempo real en la interfaz táctil del Kiosco.
+    Endpoint AJAX/JSON para cotizaciones directas y cruzadas en tiempo real en el Kiosco (SCRUM-121 / SCRUM-136).
     """
 
     def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> JsonResponse:
@@ -164,92 +704,44 @@ class KioskQuoteApiView(View):
         return self._handle_quote(request)
 
     def _handle_quote(self, request: HttpRequest) -> JsonResponse:
-        currency_code = (request.POST.get('currency') or request.GET.get('currency') or 'USD').upper().strip()
-        amount_raw = request.POST.get('amount') or request.GET.get('amount') or '100'
-        op_type = (request.POST.get('operation_type') or request.GET.get('operation_type') or 'BUY').upper().strip()
-        customer_ruc = request.POST.get('customer_ruc') or request.GET.get('customer_ruc') or ''
+        params = request.POST if request.method == 'POST' else request.GET
+        source_code = params.get('source_currency') or params.get('from_currency') or params.get('moneda_origen')
+        target_code = params.get('target_currency') or params.get('to_currency') or params.get('moneda_destino')
+        legacy_currency = params.get('currency')
+        amount_raw = params.get('amount') or '100'
+        op_type = (params.get('operation_type') or 'BUY').upper().strip()
+        amount_mode = params.get('amount_mode')
+        customer_ruc = params.get('customer_ruc') or ''
 
         try:
             amount = Decimal(str(amount_raw))
-            if amount <= Decimal('0'):
-                return JsonResponse({'success': False, 'error': 'El monto debe ser estrictamente positivo.'}, status=400)
         except Exception:
             return JsonResponse({'success': False, 'error': 'Formato numérico de monto inválido.'}, status=400)
 
-        # Resolver cotización oficial
-        now = timezone.now()
-        rate = ExchangeRate.objects.filter(
-            base_currency__code=currency_code,
-            target_currency__code='PYG',
-            is_active=True,
-            valid_from__lte=now
-        ).order_by('-valid_from', '-created_at').first()
-
-        if not rate:
-            return JsonResponse({'success': False, 'error': f'No existe cotización vigente para {currency_code}/PYG.'}, status=404)
-
-        # Resolver cliente por RUC si fue validado previamente
         cliente = None
-        segment = Cliente.Segmentacion.MINORISTA
         if customer_ruc:
             cliente = Cliente.objects.filter(documento_ruc=customer_ruc.strip(), is_active=True).first()
-            if cliente:
-                segment = cliente.segmentacion
 
         try:
-            quotation = RateCalculationService.calculate_quotation(
-                exchange_rate=rate,
-                segment_or_customer=cliente or segment,
+            payload, err_msg, status_code = KioskQuoteResolver.calculate(
+                source_code=source_code,
+                target_code=target_code,
+                legacy_currency_code=legacy_currency,
+                op_type=op_type,
                 amount=amount,
-                operation_type=op_type,
-                is_source_base=True,
-                validate_limits=True,
+                amount_mode=amount_mode,
+                cliente=cliente,
                 raise_on_limit_violation=False,
             )
         except ValidationError as err:
             return JsonResponse({'success': False, 'error': str(err)}, status=400)
 
-        # En BUY: entrega monto_origen (PYG) y recibe monto_destino (divisa base)
-        # En SELL: entrega monto_origen (divisa base) y recibe monto_destino (PYG)
-        if op_type == 'BUY':
-            monto_origen = quotation['net_target_amount']
-            monto_destino = quotation['base_amount']
-            moneda_origen = rate.target_currency.code
-            moneda_destino = rate.base_currency.code
-        else:
-            monto_origen = quotation['base_amount']
-            monto_destino = quotation['net_target_amount']
-            moneda_origen = rate.base_currency.code
-            moneda_destino = rate.target_currency.code
+        if not payload:
+            return JsonResponse({'success': False, 'error': err_msg or 'No se pudo cotizar.'}, status=status_code)
 
-        limits_data = quotation.get('limits', {})
-        data = {
-            'success': True,
-            'base_currency': rate.base_currency.code,
-            'base_symbol': rate.base_currency.symbol,
-            'target_currency': rate.target_currency.code,
-            'target_symbol': rate.target_currency.symbol,
-            'operation_type': op_type,
-            'amount_input': str(amount),
-            'buy_rate': str(rate.buy_rate),
-            'sell_rate': str(rate.sell_rate),
-            'tasa_base': str(quotation['official_rate']),
-            'comision': str(quotation['total_commission']),
-            'tasa_neta': str(quotation['final_effective_rate']),
-            'monto_origen': str(monto_origen),
-            'monto_destino': str(monto_destino),
-            'moneda_origen': moneda_origen,
-            'moneda_destino': moneda_destino,
-            'segment': segment,
-            'limits': {
-                'is_valid': limits_data.get('is_valid', True),
-                'errors': limits_data.get('errors', []),
-                'warnings': limits_data.get('warnings', []),
-                'min_amount': str(limits_data.get('monto_minimo', '0.00')),
-                'max_amount': str(limits_data.get('monto_maximo', '0.00')),
-            }
-        }
-        return JsonResponse(data)
+        # Excluir claves internas no serializables antes de responder JSON
+        public_data = {k: v for k, v in payload.items() if not k.startswith('_')}
+        return JsonResponse(public_data)
 
 
 class KioskCustomerLookupApiView(View):
@@ -348,14 +840,25 @@ class KioskExpressRegisterApiView(View):
 
 class KioskTransactApiView(View):
     """
-    Endpoint para formalización y liquidación express de operaciones desde el Kiosco.
-    Emite inmediatamente la factura electrónica y su correspondiente KuDE.
+    Endpoint para formalización y liquidación express de operaciones desde el Kiosco (SCRUM-121 / SCRUM-136).
+    Soporta operaciones directas y cruzadas multidivisa, y emite inmediatamente la factura electrónica y su KuDE.
     """
 
     def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> JsonResponse:
-        currency_code = (request.POST.get('currency') or 'USD').upper().strip()
+        source_code = (
+            request.POST.get('source_currency')
+            or request.POST.get('from_currency')
+            or request.POST.get('moneda_origen')
+        )
+        target_code = (
+            request.POST.get('target_currency')
+            or request.POST.get('to_currency')
+            or request.POST.get('moneda_destino')
+        )
+        legacy_currency = request.POST.get('currency')
         amount_raw = request.POST.get('amount') or '100'
         op_type = (request.POST.get('operation_type') or 'BUY').upper().strip()
+        amount_mode = request.POST.get('amount_mode')
         customer_id = request.POST.get('customer_id')
         customer_doc = request.POST.get('customer_ruc')
 
@@ -376,43 +879,37 @@ class KioskTransactApiView(View):
         if not cliente:
             return JsonResponse({'success': False, 'error': 'Debe validar o registrar un cliente antes de operar.'}, status=400)
 
-        # Resolver cotización vigente
-        now = timezone.now()
-        rate = ExchangeRate.objects.filter(
-            base_currency__code=currency_code,
-            target_currency__code='PYG',
-            is_active=True,
-            valid_from__lte=now
-        ).order_by('-valid_from', '-created_at').first()
-
-        if not rate:
-            return JsonResponse({'success': False, 'error': 'No existe cotización disponible.'}, status=400)
-
-        # Calcular cotización neta
+        # Resolver cotización directa o cruzada
         try:
-            quotation = RateCalculationService.calculate_quotation(
-                exchange_rate=rate,
-                segment_or_customer=cliente,
+            quotation, err_msg, status_code = KioskQuoteResolver.calculate(
+                source_code=source_code,
+                target_code=target_code,
+                legacy_currency_code=legacy_currency,
+                op_type=op_type,
                 amount=amount,
-                operation_type=op_type,
-                is_source_base=True,
-                validate_limits=True,
+                amount_mode=amount_mode,
+                cliente=cliente,
                 raise_on_limit_violation=True,
             )
         except ValidationError as err:
             return JsonResponse({'success': False, 'error': str(err)}, status=400)
 
+        if not quotation:
+            return JsonResponse({'success': False, 'error': err_msg or 'No existe cotización disponible.'}, status=400 if status_code == 404 else status_code)
+
+        monto_origen = quotation['_monto_origen_dec']
+        monto_destino = quotation['_monto_destino_dec']
+        if monto_origen <= Decimal('0') or monto_destino <= Decimal('0'):
+            return JsonResponse({
+                'success': False,
+                'error': 'El monto ingresado resulta en un importe neto nulo tras comisiones operativas.',
+            }, status=400)
+
         # Asegurar medios de pago / cobro para el cliente en el kiosco
         medio_pago, medio_acred = get_or_create_kiosk_methods(cliente)
 
-        if op_type == 'BUY':
-            monto_origen = quotation['net_target_amount']
-            monto_destino = quotation['base_amount']
-        else:
-            monto_origen = quotation['base_amount']
-            monto_destino = quotation['net_target_amount']
-
         # Manejo de hardware de efectivo KioskCashService y cuota FacturaSegura (SCRUM-122)
+        now = timezone.now()
         totem = KioskCashService.get_or_create_default_totem()
         bills_data = request.POST.get('bills')
         is_test = (
@@ -420,17 +917,20 @@ class KioskTransactApiView(View):
             request.GET.get('is_test', '').lower() in ('1', 'true')
         )
 
+        obs = 'Operación realizada y liquidada a través de terminal de autoservicio Kiosk.'
+        if quotation.get('is_cross_rate'):
+            obs = f"{obs} [Cotización Cruzada: {quotation.get('rate_route')}]"
+
         with db_transaction.atomic():
-            tipo_transaccion = Transaction.TipoOperacion.COMPRA if op_type == 'BUY' else Transaction.TipoOperacion.VENTA
             tx = Transaction(
                 cliente=cliente,
-                tipo_operacion=tipo_transaccion,
-                base_currency=rate.base_currency,
-                target_currency=rate.target_currency,
-                exchange_rate=rate,
-                tasa_base=quotation['official_rate'],
-                comision_segmento=quotation['total_commission'],
-                tasa_neta=quotation['final_effective_rate'],
+                tipo_operacion=quotation['_tx_tipo_operacion'],
+                base_currency=quotation['_tx_base_currency'],
+                target_currency=quotation['_tx_target_currency'],
+                exchange_rate=quotation['_tx_exchange_rate'],
+                tasa_base=quotation['_tasa_base_dec'],
+                comision_segmento=quotation['_comision_dec'],
+                tasa_neta=quotation['_tasa_neta_dec'],
                 monto_origen=monto_origen,
                 monto_destino=monto_destino,
                 medio_pago_origen=medio_pago,
@@ -439,7 +939,7 @@ class KioskTransactApiView(View):
                 fecha_pago=now,
                 referencia_externa_pago=f"KIOSK-POS-{now.strftime('%Y%m%d%H%M%S')}",
                 pasarela_pago='KIOSK_EFECTIVO',
-                observaciones='Operación realizada y liquidada a través de terminal de autoservicio Kiosk.',
+                observaciones=obs,
             )
             tx.save()
 
@@ -503,6 +1003,10 @@ class KioskTransactApiView(View):
             'moneda_destino': tx.moneda_destino.code,
             'monto_destino': str(tx.monto_destino),
             'tasa_neta': str(tx.tasa_neta),
+            'is_cross_rate': quotation.get('is_cross_rate', False),
+            'pivot_currency': quotation.get('pivot_currency'),
+            'rate_route': quotation.get('rate_route'),
+            'rate_unit_label': quotation.get('rate_unit_label'),
             'fecha': tx.created_at.strftime('%d/%m/%Y %H:%M:%S'),
             'cdc': invoice.cdc,
             'cdc_formatted': invoice.cdc_formatted,
