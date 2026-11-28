@@ -23,7 +23,9 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.decorators import method_decorator
 from django.views import View
+from django.views.decorators.csrf import ensure_csrf_cookie
 
 from customers.models import Cliente
 from payments.models import EntidadFinanciera, PaymentMethod, ReceivingMethod
@@ -645,6 +647,7 @@ class KioskQuoteResolver:
         return payload, None, 200
 
 
+@method_decorator(ensure_csrf_cookie, name='dispatch')
 class KioskHomeView(View):
     """
     Vista táctil simplificada /kiosk/ con layout dark-mode de alta legibilidad (SCRUM-121 / SCRUM-136).
