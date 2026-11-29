@@ -649,3 +649,22 @@ consigna. Cada integrante agrega su propia entrada al usar una IA.
 - Identifiqué la dependencia de inicio de sesión OIDC: las cuentas de prueba deben existir en Keycloak con el mismo correo y rol para conservar la sincronización con Django.
 - Compilé Sphinx en modo estricto con `sphinx-build -E -W -b html docs/sphinx/source docs/sphinx/build/html`. Corregí la referencia obsoleta a `apps.cash.tests_inventory` en `docs/sphinx/source/cash.rst`; resultado final: `build succeeded` sin errores ni advertencias.
 - El tag `v5.0.0-sprint5` queda pendiente hasta completar las pruebas funcionales y automatizadas.
+
+---
+
+## Armando Machuca — 28/11/2026 — Antigravity
+
+**Contexto:** Sprint 5 / Kiosk — Selector dinámico multidivisa y cotización cruzada en Kiosko (SCRUM-136)
+
+**Resumen:**
+- Diseñé e implementé el soporte completo para conversión entre cualquier par de divisas activas (directas, inversas y cruzadas) dentro del Kiosco táctil:
+  - **Backend (`transactions/kiosk_views.py`):**
+    - Creación de `KioskQuoteResolver` como motor único para `KioskQuoteApiView` y `KioskTransactApiView`, evitando duplicación de cálculos y preservando compatibilidad con parámetros legados (`currency` + `operation_type`).
+    - Resolución de cotizaciones cruzadas vía moneda pivote (priorizando `PYG` y con respaldo automático a otras monedas puente activas como `USD`/`EUR`), calculando tasas oficiales/netas, comisiones por segmento y límites operativos en modos `source` y `target`.
+    - Exposición del catálogo completo de divisas activas en `KioskHomeView` (`all_currencies`, `currencies_json`).
+  - **Frontend (`templates/kiosk/kiosk_home.html`):**
+    - Selectores duales táctiles de divisa origen y destino con botón de inversión rápida (`⇄`) y prevención automática de pares iguales.
+    - Toggle de ingreso por monto a entregar / monto a recibir, accesos rápidos contextuales por divisa, soporte decimal en teclado táctil/físico y visualización reactiva de ruta cruzada y piernas de tasa.
+  - **Calidad y Documentación:**
+    - Agregadas **10 pruebas automatizadas** en `transactions/tests/test_kiosk_multicurrency.py`.
+    - Documentación técnica en `docs/documentacion/SCRUM-136.md` y actualización de `RESOLUCION_TAREAS_IA.md`.

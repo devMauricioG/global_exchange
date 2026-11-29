@@ -37,6 +37,7 @@ Este documento recopila de manera ordenada las tareas desarrolladas con asistenc
 | **SCRUM-119** | Vistas y Endpoints para Consulta, Visualización y Descarga de KuDE PDF y XML | Sprint 5 / Invoicing | Mauricio González | Finalizado |
 | **SCRUM-120** | Protocolo de Cuota y Cliente Real FacturaSeguraClient con Reserva Blindada de 10 Pruebas | Sprint 5 / Invoicing | Mauricio González | Finalizado |
 | **SCRUM-123** | Orquestación transaccional atómica de operaciones en efectivo con caja y facturación | Sprint 5 / Cajas | Armando Machuca | Finalizado |
+| **SCRUM-136** | Selector dinámico multidivisa y cotización cruzada en Kiosko | Sprint 5 / Kiosk | Armando Machuca | Finalizado |
 
 
 ---
@@ -974,5 +975,30 @@ Este documento recopila de manera ordenada las tareas desarrolladas con asistenc
   * `transactions/tests_cash_orchestration.py`
   * `transactions/tests.py`
   * `docs/documentacion/SCRUM-123.md`
+  * `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`
+  * `docs/chat_ia.md`
+
+---
+
+### 30. SCRUM-136: Selector dinámico multidivisa y cotización cruzada en Kiosko
+
+* **Objetivo:** Modificar `transactions/kiosk_views.py` y `templates/kiosk/kiosk_home.html` para permitir seleccionar cualquier divisa origen y destino dinámicamente con actualización reactiva de tasas y montos en tiempo real, soportando pares directos, inversos y cotizaciones cruzadas.
+* **Aportes y Solución con IA:**
+  * **Motor Unificado `KioskQuoteResolver` (`transactions/kiosk_views.py`):**
+    * Resolución de cotizaciones directas (`source → target`), inversas (`target → source`) y **cruzadas** vía moneda pivote (priorizando `PYG` y soportando cualquier otra moneda puente activa como `USD` o `EUR`).
+    * Soporte completo para ingreso de monto en origen (`amount_mode='source'`) o en destino (`amount_mode='target'`), aplicando bonificaciones de spread, comisiones por segmento y límites operativos.
+    * Integración en `KioskQuoteApiView` y `KioskTransactApiView` manteniendo compatibilidad retroactiva con los parámetros `currency` y `operation_type`.
+  * **Interfaz Táctil Reactiva (`templates/kiosk/kiosk_home.html`):**
+    * Selectores duales dinámicos de divisa origen ("Entrego") y destino ("Recibo") para todas las monedas activas, con botón táctil de inversión (`⇄`) y auto-intercambio inteligente.
+    * Toggle de dirección de monto, botones de montos rápidos adaptativos por moneda y teclado numérico con soporte decimal (`.`).
+    * Visualización en tiempo real de ruta de conversión cruzada (`⚡ Cotización Cruzada Activa`), desglose de piernas intermedias, tasa neta y tasa inversa sin condiciones de carrera (`quoteSeq`).
+  * **Pruebas y Verificación:**
+    * 10 nuevas pruebas unitarias e integración en `transactions/tests/test_kiosk_multicurrency.py`.
+    * Verificación completa de regresión en la suite de Kiosco (55 tests OK) y suite global del proyecto.
+* **Archivos intervenidos:**
+  * `transactions/kiosk_views.py`
+  * `templates/kiosk/kiosk_home.html`
+  * `transactions/tests/test_kiosk_multicurrency.py`
+  * `docs/documentacion/SCRUM-136.md`
   * `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`
   * `docs/chat_ia.md`
