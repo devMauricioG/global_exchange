@@ -27,7 +27,7 @@ from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.csrf import ensure_csrf_cookie
 
-from customers.models import Cliente
+from customers.models import Cliente, CustomerUserAssignment
 from payments.models import EntidadFinanciera, PaymentMethod, ReceivingMethod
 from rates.models import Currency, ExchangeRate, OperationLimit
 from rates.services import OperationLimitValidationService, RateCalculationService
@@ -55,6 +55,52 @@ from .models import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _get_primary_customer_assignment(cliente: Cliente) -> Optional[CustomerUserAssignment]:
+    """Obtiene la asignación activa principal (o más reciente) en CustomerUserAssignment para un cliente."""
+    return (
+        CustomerUserAssignment.objects.filter(
+            customer=cliente,
+            is_active=True,
+            user__is_active=True,
+        )
+        .select_related('user')
+        .order_by('-is_primary_representative', '-assigned_at')
+        .first()
+    )
+
+
+def _resolve_kiosk_transaction_user(request: HttpRequest, cliente: Cliente) -> Optional[Any]:
+    """
+    Resuelve el usuario Django a asociar en ``Transaction.usuario`` para una operación de Kiosco (SCRUM-138).
+
+    Prioridad:
+    1. Si el usuario autenticado tiene asignación activa con ``cliente`` en ``CustomerUserAssignment``, se usa ese usuario.
+    2. Si ``cliente`` tiene una relación activa en ``CustomerUserAssignment``, se popula con ese usuario vinculado.
+    3. Si no hay asignación y hay usuario autenticado (ej. operador), se usa ``request.user``; si es anónimo, ``None``.
+    """
+    if request.user.is_authenticated:
+        own_assignment = (
+            CustomerUserAssignment.objects.filter(
+                customer=cliente,
+                user=request.user,
+                is_active=True,
+                user__is_active=True,
+            )
+            .select_related('user')
+            .first()
+        )
+        if own_assignment:
+            return own_assignment.user
+
+    linked_assignment = _get_primary_customer_assignment(cliente)
+    if linked_assignment:
+        return linked_assignment.user
+
+    if request.user.is_authenticated:
+        return request.user
+    return None
 
 
 def get_or_create_kiosk_methods(cliente: Cliente) -> tuple[PaymentMethod, ReceivingMethod]:
@@ -810,6 +856,7 @@ class KioskCustomerLookupApiView(View):
             cliente = Cliente.objects.filter(documento_ruc__startswith=f"{clean_doc}-", is_active=True).first()
 
         if cliente:
+            linked_assignment = _get_primary_customer_assignment(cliente)
             return JsonResponse({
                 'success': True,
                 'found': True,
@@ -819,6 +866,9 @@ class KioskCustomerLookupApiView(View):
                 'correo': cliente.correo,
                 'segmento': cliente.segmentacion,
                 'segmento_display': cliente.get_segmentacion_display(),
+                'has_linked_user': bool(linked_assignment),
+                'linked_user_id': linked_assignment.user_id if linked_assignment else None,
+                'linked_username': linked_assignment.user.username if linked_assignment else None,
             })
 
         return JsonResponse({
@@ -968,9 +1018,12 @@ class KioskTransactApiView(View):
         if quotation.get('is_cross_rate'):
             obs = f"{obs} [Cotización Cruzada: {quotation.get('rate_route')}]"
 
+        tx_user = _resolve_kiosk_transaction_user(request, cliente)
+
         with db_transaction.atomic():
             tx = Transaction(
                 cliente=cliente,
+                usuario=tx_user,
                 tipo_operacion=quotation['_tx_tipo_operacion'],
                 base_currency=quotation['_tx_base_currency'],
                 target_currency=quotation['_tx_target_currency'],
@@ -1055,6 +1108,8 @@ class KioskTransactApiView(View):
             'rate_route': quotation.get('rate_route'),
             'rate_unit_label': quotation.get('rate_unit_label'),
             'fecha': tx.created_at.strftime('%d/%m/%Y %H:%M:%S'),
+            'usuario_id': tx.usuario_id,
+            'usuario_username': tx.usuario.username if tx.usuario else None,
             'cdc': invoice.cdc,
             'cdc_formatted': invoice.cdc_formatted,
             'numero_factura': invoice.numero_factura,
