@@ -668,3 +668,22 @@ consigna. Cada integrante agrega su propia entrada al usar una IA.
   - **Calidad y Documentación:**
     - Agregadas **10 pruebas automatizadas** en `transactions/tests/test_kiosk_multicurrency.py`.
     - Documentación técnica en `docs/documentacion/SCRUM-136.md` y actualización de `RESOLUCION_TAREAS_IA.md`.
+
+---
+
+## Armando Machuca — 29/11/2026 — Antigravity
+
+**Contexto:** Sprint 5 / Kiosk — Restricción de efectivo en órdenes web y visibilidad clara de Kiosco para clientes (SCRUM-145)
+
+**Resumen:**
+- Restringí el uso de medios de pago en efectivo (`EFECTIVO`) en todo el canal web de clientes y mejoré la visibilidad del Kiosco Presencial:
+  - **Formularios y Vistas (`payments/forms.py`, `transactions/forms.py`, `transactions/views.py`):**
+    - Excluí `PaymentMethod.TipoMedio.EFECTIVO` de `PaymentMethodForm` (formulario web y API).
+    - Excluí `EFECTIVO` del queryset de `TransactionOrderForm`, de la preselección en `TransactionCreateView` y lo rechacé explícitamente en `TransactionCreateApiView`.
+  - **Interfaz y Menú (`templates/base.html`, `templates/home.html`, `templates/transactions/transaction_create.html`):**
+    - Actualicé el enlace del menú principal a `🏧 Kiosco Presencial`.
+    - Añadí un banner destacado en `templates/home.html` exclusivo para clientes con botón directo al Kiosco (`/kiosk/`), y un aviso contextual en `transaction_create.html`.
+  - **Calidad y Documentación:**
+    - Agregadas **8 pruebas automatizadas** en `transactions/tests/test_scrum_145_cash_web_restriction.py`.
+    - Suite global: **691/691 tests OK** y compilación Sphinx HTML exitosa bajo `-W`.
+    - Documentación técnica en `docs/documentacion/SCRUM-145.md` y actualización de `RESOLUCION_TAREAS_IA.md`.

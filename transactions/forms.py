@@ -115,7 +115,7 @@ class TransactionOrderForm(forms.Form):
             self.fields['medio_pago_origen'].queryset = PaymentMethod.objects.filter(
                 cliente=cliente,
                 activo=True,
-            )
+            ).exclude(tipo_medio=PaymentMethod.TipoMedio.EFECTIVO)
             self.fields['medio_acreditacion_destino'].queryset = ReceivingMethod.objects.filter(
                 cliente=cliente,
                 activo=True,

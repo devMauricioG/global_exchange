@@ -90,7 +90,10 @@ class TransactionCreateView(ActiveCustomerRequiredMixin, View):
             return redirect('rates:rate_calculator')
 
         # Buscar medios de pago predeterminados para inicializar el formulario
-        default_payment = PaymentMethod.objects.filter(cliente=cliente, activo=True, es_predeterminado=True).first()
+        # SCRUM-145: Excluir EFECTIVO — solo disponible en Kiosco presencial.
+        default_payment = PaymentMethod.objects.filter(
+            cliente=cliente, activo=True, es_predeterminado=True,
+        ).exclude(tipo_medio=PaymentMethod.TipoMedio.EFECTIVO).first()
         default_receiving = ReceivingMethod.objects.filter(cliente=cliente, activo=True, es_predeterminado=True).first()
 
         initial_data = {
@@ -693,6 +696,18 @@ class TransactionCreateApiView(View):
                 'success': False,
                 'error': 'Se requieren medio_pago_id y medio_acreditacion_id.'
             }, status=400)
+
+        # SCRUM-145: Rechazar medios de pago en EFECTIVO desde el canal web/API.
+        try:
+            pm = PaymentMethod.objects.get(pk=medio_pago_id, cliente=cliente)
+            if pm.tipo_medio == PaymentMethod.TipoMedio.EFECTIVO:
+                return JsonResponse({
+                    'success': False,
+                    'error': 'El pago en efectivo no está disponible en el canal web. '
+                             'Acérquese a nuestro Kiosco de Autoservicio Presencial.'
+                }, status=400)
+        except PaymentMethod.DoesNotExist:
+            pass  # Se deja que TransactionService valide la existencia
 
         try:
             if token:
