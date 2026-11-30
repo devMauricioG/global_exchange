@@ -125,6 +125,15 @@ class CashWebRestrictionAndKioskVisibilityTests(TestCase):
         self.assertFalse(invalid_form.is_valid())
         self.assertIn('tipo_medio', invalid_form.errors)
 
+    def test_payment_method_create_page_hides_efectivo_card_and_shows_kiosk_link(self):
+        """GET /payments/crear/ no muestra la tarjeta de Efectivo y enlaza al Kiosco Presencial."""
+        self.client.force_login(self.user)
+        response = self.client.get(reverse('payments:paymentmethod-create'))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'data-value="EFECTIVO"')
+        self.assertContains(response, reverse('kiosk:home'))
+        self.assertContains(response, 'Kiosco Presencial')
+
     def test_payment_method_api_rejects_efectivo_creation(self):
         """POST /payments/api/ rechaza el alta de medio de pago EFECTIVO desde web."""
         self.client.force_login(self.user)
