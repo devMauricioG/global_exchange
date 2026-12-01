@@ -39,6 +39,7 @@ Este documento recopila de manera ordenada las tareas desarrolladas con asistenc
 | **SCRUM-123** | Orquestación transaccional atómica de operaciones en efectivo con caja y facturación | Sprint 5 / Cajas | Armando Machuca | Finalizado |
 | **SCRUM-136** | Selector dinámico multidivisa y cotización cruzada en Kiosko | Sprint 5 / Kiosk | Armando Machuca | Finalizado |
 | **SCRUM-138** | Vinculación y visualización compartida de transacciones entre Usuario y Cliente | Sprint 5 / Kiosk | Armando Machuca | Finalizado |
+| **SCRUM-146** | Fix del botón eliminar cliente con confirmación y baja lógica segura | Sprint 5 / Clientes | Armando Machuca | Finalizado |
 
 
 ---
@@ -1030,5 +1031,29 @@ Este documento recopila de manera ordenada las tareas desarrolladas con asistenc
   * `templates/transactions/transaction_list.html`
   * `transactions/tests/test_scrum_138_kiosk_user_link.py`
   * `docs/documentacion/SCRUM-138.md`
+  * `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`
+  * `docs/chat_ia.md`
+
+---
+
+### 32. SCRUM-146: Fix del botón eliminar cliente con confirmación y baja lógica segura
+
+* **Objetivo:** Reparar `ClienteDeleteView` en `customers/views.py` y la plantilla de confirmación `cliente_confirm_delete.html` para corregir el envío del formulario y ejecutar inactivación lógica (`is_active=False`) cuando existan transacciones o cuentas vinculadas, evitando excepciones de clave foránea.
+* **Aportes y Solución con IA:**
+  * **Baja Lógica Segura en Backend (`customers/views.py`):**
+    * Helper `_get_cliente_linked_summary(cliente)` para inspeccionar transacciones, medios de pago/acreditación y asignaciones de usuario.
+    * Helper `_safe_delete_or_inactivate_cliente(cliente)` con manejo defensivo de `ProtectedError` e `IntegrityError` que aplica `is_active = False` ante cualquier vínculo y borrado físico solo si el cliente está libre.
+    * Integrado tanto en `ClienteDeleteView` (web) como en `ClienteDetailAPIView.delete()` (API REST).
+  * **Corrección de Confirmación Frontend (`templates/customers/cliente_confirm_delete.html`):**
+    * Corrección del bug JS donde `btn.disabled = true` en el evento `click` bloqueaba el `submit` del formulario, moviéndolo al evento `submit` de `#deleteCustomerForm`.
+    * Mensajería adaptativa diferenciando baja lógica segura vs. eliminación definitiva.
+  * **Pruebas y Verificación:**
+    * 5 nuevas pruebas unitarias e integración en `customers/tests_scrum_146_safe_delete.py`.
+    * Suite global completa: **688/688 tests OK** sin regresiones.
+* **Archivos intervenidos:**
+  * `customers/views.py`
+  * `templates/customers/cliente_confirm_delete.html`
+  * `customers/tests_scrum_146_safe_delete.py`
+  * `docs/documentacion/SCRUM-146.md`
   * `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`
   * `docs/chat_ia.md`
