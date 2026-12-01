@@ -38,6 +38,7 @@ Este documento recopila de manera ordenada las tareas desarrolladas con asistenc
 | **SCRUM-120** | Protocolo de Cuota y Cliente Real FacturaSeguraClient con Reserva Blindada de 10 Pruebas | Sprint 5 / Invoicing | Mauricio González | Finalizado |
 | **SCRUM-123** | Orquestación transaccional atómica de operaciones en efectivo con caja y facturación | Sprint 5 / Cajas | Armando Machuca | Finalizado |
 | **SCRUM-136** | Selector dinámico multidivisa y cotización cruzada en Kiosko | Sprint 5 / Kiosk | Armando Machuca | Finalizado |
+| **SCRUM-138** | Vinculación y visualización compartida de transacciones entre Usuario y Cliente | Sprint 5 / Kiosk | Armando Machuca | Finalizado |
 | **SCRUM-146** | Fix del botón eliminar cliente con confirmación y baja lógica segura | Sprint 5 / Clientes | Armando Machuca | Finalizado |
 
 
@@ -1006,7 +1007,36 @@ Este documento recopila de manera ordenada las tareas desarrolladas con asistenc
 
 ---
 
-### 31. SCRUM-146: Fix del botón eliminar cliente con confirmación y baja lógica segura
+### 31. SCRUM-138: Vinculación y visualización compartida de transacciones entre Usuario y Cliente
+
+* **Objetivo:** Ajustar `transactions/kiosk_views.py` para que al identificar al cliente por RUC/CI se detecte su relación en `CustomerUserAssignment` y se popule `transaction.usuario`, permitiendo ver la orden en `transaction_list.html` tanto por el usuario autenticado como por operadores. Expandir las reglas de visibilidad en las vistas de listado, detalle y checkout de transacciones.
+* **Aportes y Solución con IA:**
+  * **Resolución de Usuario en Kiosco (`transactions/kiosk_views.py`):**
+    * Helper `_get_primary_customer_assignment(cliente)`: busca la asignación activa principal en `CustomerUserAssignment` priorizando `is_primary_representative` y `assigned_at`.
+    * Helper `_resolve_kiosk_transaction_user(request, cliente)`: resuelve el usuario Django a asociar en `Transaction.usuario` con prioridad: (1) usuario autenticado con asignación activa, (2) usuario vinculado principal del cliente, (3) usuario autenticado (operador), (4) `None`.
+    * `KioskCustomerLookupApiView` ahora retorna `has_linked_user`, `linked_user_id` y `linked_username`.
+    * `KioskTransactApiView.post()` invoca `_resolve_kiosk_transaction_user()` y asigna `tx.usuario` antes de persistir.
+  * **Visibilidad Expandida de Transacciones (`transactions/views.py`):**
+    * Helper `_get_user_transaction_visibility_filter(request, cliente)`: construye filtro `Q` que incluye `tx.usuario`, `CustomerUserAssignment` y cliente activo en sesión.
+    * `TransactionListView`, `TransactionDetailView` y `TransactionPaymentCheckoutView` usan el filtro expandido con `.distinct()` para usuarios no-staff.
+    * Se agregó `has_role()` para detectar admin/operator además de `is_staff`/`is_superuser`.
+  * **Interfaz de Listado (`templates/transactions/transaction_list.html`):**
+    * Línea secundaria mostrando nombre del cliente y usuario asociado a cada transacción.
+  * **Pruebas y Verificación:**
+    * 4 nuevas pruebas unitarias e integración en `transactions/tests/test_scrum_138_kiosk_user_link.py`.
+    * Suite global completa: **687 tests aprobados al 100% (OK)** sin regresiones.
+* **Archivos intervenidos:**
+  * `transactions/kiosk_views.py`
+  * `transactions/views.py`
+  * `templates/transactions/transaction_list.html`
+  * `transactions/tests/test_scrum_138_kiosk_user_link.py`
+  * `docs/documentacion/SCRUM-138.md`
+  * `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`
+  * `docs/chat_ia.md`
+
+---
+
+### 32. SCRUM-146: Fix del botón eliminar cliente con confirmación y baja lógica segura
 
 * **Objetivo:** Reparar `ClienteDeleteView` en `customers/views.py` y la plantilla de confirmación `cliente_confirm_delete.html` para corregir el envío del formulario y ejecutar inactivación lógica (`is_active=False`) cuando existan transacciones o cuentas vinculadas, evitando excepciones de clave foránea.
 * **Aportes y Solución con IA:**

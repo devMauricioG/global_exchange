@@ -673,6 +673,27 @@ consigna. Cada integrante agrega su propia entrada al usar una IA.
 
 ## Armando Machuca — 29/11/2026 — Antigravity
 
+**Contexto:** Sprint 5 / Kiosk — Vinculación y visualización compartida de transacciones entre Usuario y Cliente (SCRUM-138)
+
+**Resumen:**
+- Implementé la vinculación automática de `Transaction.usuario` desde `CustomerUserAssignment` en las operaciones de Kiosco:
+  - **Backend (`transactions/kiosk_views.py`):**
+    - Helper `_get_primary_customer_assignment(cliente)` para buscar la asignación activa principal.
+    - Helper `_resolve_kiosk_transaction_user(request, cliente)` con prioridad: usuario autenticado asignado → usuario vinculado principal → usuario autenticado (operador) → `None`.
+    - `KioskCustomerLookupApiView` ahora expone `has_linked_user`, `linked_user_id` y `linked_username` en la respuesta JSON.
+    - `KioskTransactApiView.post()` asigna `tx.usuario` automáticamente antes de crear la transacción.
+  - **Visibilidad expandida (`transactions/views.py`):**
+    - Helper `_get_user_transaction_visibility_filter()` construye filtro `Q` que combina `tx.usuario`, relaciones `CustomerUserAssignment` y cliente activo en sesión.
+    - `TransactionListView`, `TransactionDetailView` y `TransactionPaymentCheckoutView` usan el filtro expandido con `.distinct()` para usuarios no-staff, garantizando que un usuario vinculado vea las transacciones de su cliente asociado sin exponer transacciones de otros clientes.
+  - **Calidad y Documentación:**
+    - Agregadas **4 pruebas automatizadas** en `transactions/tests/test_scrum_138_kiosk_user_link.py` incluyendo test IDOR de aislamiento.
+    - Suite global: 687 tests OK sin regresiones. Sphinx build exitoso en modo estricto (`-W`).
+    - Documentación técnica en `docs/documentacion/SCRUM-138.md` y actualización de `RESOLUCION_TAREAS_IA.md`.
+
+---
+
+## Armando Machuca — 29/11/2026 — Antigravity
+
 **Contexto:** Sprint 5 / Clientes — Fix del botón eliminar cliente con confirmación y baja lógica segura (SCRUM-146)
 
 **Resumen:**
