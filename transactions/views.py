@@ -22,7 +22,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.generic import DetailView, ListView, TemplateView
 from django.db.models import Q
 from django.utils.dateparse import parse_date
-from authentication.permissions import ActiveCustomerRequiredMixin
+from authentication.permissions import ActiveCustomerRequiredMixin, has_role
 from django.utils.dateparse import parse_date
 from customers.models import Cliente
 from payments.models import PaymentMethod, ReceivingMethod
@@ -236,13 +236,17 @@ class TransactionDetailView(LoginRequiredMixin, DetailView):
             'medio_pago_origen', 'medio_acreditacion_destino',
             'usuario'
         )
-        if self.request.user.is_staff or self.request.user.is_superuser:
+        if self.request.user.is_staff or self.request.user.is_superuser or has_role(self.request.user, ['admin', 'operator']):
             return qs
 
         cliente = get_active_customer(self.request)
+        visibility_filter = Q(usuario=self.request.user) | Q(
+            cliente__assignments__user=self.request.user,
+            cliente__assignments__is_active=True,
+        )
         if cliente:
-            return qs.filter(cliente=cliente)
-        return qs.none()
+            visibility_filter |= Q(cliente=cliente)
+        return qs.filter(visibility_filter).distinct()
 
     def get_object(self, queryset=None):
         obj = super().get_object(queryset=queryset)
@@ -330,13 +334,17 @@ class TransactionPaymentCheckoutView(LoginRequiredMixin, DetailView):
             'medio_pago_origen', 'medio_acreditacion_destino',
             'usuario'
         )
-        if self.request.user.is_staff or self.request.user.is_superuser:
+        if self.request.user.is_staff or self.request.user.is_superuser or has_role(self.request.user, ['admin', 'operator']):
             return qs
 
         cliente = get_active_customer(self.request)
+        visibility_filter = Q(usuario=self.request.user) | Q(
+            cliente__assignments__user=self.request.user,
+            cliente__assignments__is_active=True,
+        )
         if cliente:
-            return qs.filter(cliente=cliente)
-        return qs.none()
+            visibility_filter |= Q(cliente=cliente)
+        return qs.filter(visibility_filter).distinct()
 
     def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         if not request.user.is_authenticated:
@@ -506,6 +514,21 @@ class TransactionPaymentCheckoutView(LoginRequiredMixin, DetailView):
             return self.get(request, *args, **kwargs)
 
 
+def _get_user_transaction_visibility_filter(request: HttpRequest, cliente: Cliente | None) -> Q:
+    """
+    Construye el filtro de visibilidad de transacciones para un usuario autenticado (SCRUM-138).
+    Incluye órdenes donde el usuario figura en ``tx.usuario``, clientes vinculados en
+    ``CustomerUserAssignment`` y el cliente activo en sesión.
+    """
+    visibility_filter = Q(usuario=request.user) | Q(
+        cliente__assignments__user=request.user,
+        cliente__assignments__is_active=True,
+    )
+    if cliente:
+        visibility_filter |= Q(cliente=cliente)
+    return visibility_filter
+
+
 class TransactionListView(LoginRequiredMixin, ListView):
     """
     Vista de listado de transacciones con filtros por estado y tipo de operación.
@@ -520,15 +543,17 @@ class TransactionListView(LoginRequiredMixin, ListView):
         TransactionService.cancel_expired_transactions()
 
         qs = Transaction.objects.select_related(
-            'cliente', 'base_currency', 'target_currency'
+            'cliente', 'base_currency', 'target_currency', 'usuario'
         ).order_by('-created_at')
 
-        if not (self.request.user.is_staff or self.request.user.is_superuser):
+        if not (
+            self.request.user.is_staff
+            or self.request.user.is_superuser
+            or has_role(self.request.user, ['admin', 'operator'])
+        ):
             cliente = get_active_customer(self.request)
-            if cliente:
-                qs = qs.filter(cliente=cliente)
-            else:
-                return qs.none()
+            visibility_filter = _get_user_transaction_visibility_filter(self.request, cliente)
+            qs = qs.filter(visibility_filter).distinct()
 
         # Filtros opcionales por GET
         estado = self.request.GET.get('estado', '').strip().upper()
@@ -562,11 +587,13 @@ class TransactionListView(LoginRequiredMixin, ListView):
         cliente = get_active_customer(self.request)
 
         base_qs = Transaction.objects.all()
-        if not (self.request.user.is_staff or self.request.user.is_superuser):
-            if cliente:
-                base_qs = base_qs.filter(cliente=cliente)
-            else:
-                base_qs = base_qs.none()
+        if not (
+            self.request.user.is_staff
+            or self.request.user.is_superuser
+            or has_role(self.request.user, ['admin', 'operator'])
+        ):
+            visibility_filter = _get_user_transaction_visibility_filter(self.request, cliente)
+            base_qs = base_qs.filter(visibility_filter).distinct()
 
         context['total_count'] = base_qs.count()
         context['pending_count'] = base_qs.filter(estado=Transaction.Estado.PENDIENTE).count()

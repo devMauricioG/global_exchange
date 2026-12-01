@@ -673,6 +673,27 @@ consigna. Cada integrante agrega su propia entrada al usar una IA.
 
 ## Armando Machuca — 29/11/2026 — Antigravity
 
+**Contexto:** Sprint 5 / Kiosk — Vinculación y visualización compartida de transacciones entre Usuario y Cliente (SCRUM-138)
+
+**Resumen:**
+- Implementé la vinculación automática de `Transaction.usuario` desde `CustomerUserAssignment` en las operaciones de Kiosco:
+  - **Backend (`transactions/kiosk_views.py`):**
+    - Helper `_get_primary_customer_assignment(cliente)` para buscar la asignación activa principal.
+    - Helper `_resolve_kiosk_transaction_user(request, cliente)` con prioridad: usuario autenticado asignado → usuario vinculado principal → usuario autenticado (operador) → `None`.
+    - `KioskCustomerLookupApiView` ahora expone `has_linked_user`, `linked_user_id` y `linked_username` en la respuesta JSON.
+    - `KioskTransactApiView.post()` asigna `tx.usuario` automáticamente antes de crear la transacción.
+  - **Visibilidad expandida (`transactions/views.py`):**
+    - Helper `_get_user_transaction_visibility_filter()` construye filtro `Q` que combina `tx.usuario`, relaciones `CustomerUserAssignment` y cliente activo en sesión.
+    - `TransactionListView`, `TransactionDetailView` y `TransactionPaymentCheckoutView` usan el filtro expandido con `.distinct()` para usuarios no-staff, garantizando que un usuario vinculado vea las transacciones de su cliente asociado sin exponer transacciones de otros clientes.
+  - **Calidad y Documentación:**
+    - Agregadas **4 pruebas automatizadas** en `transactions/tests/test_scrum_138_kiosk_user_link.py` incluyendo test IDOR de aislamiento.
+    - Suite global: 687 tests OK sin regresiones. Sphinx build exitoso en modo estricto (`-W`).
+    - Documentación técnica en `docs/documentacion/SCRUM-138.md` y actualización de `RESOLUCION_TAREAS_IA.md`.
+
+---
+
+## Armando Machuca — 29/11/2026 — Antigravity
+
 **Contexto:** Sprint 5 / Kiosk — Restricción de efectivo en órdenes web y visibilidad clara de Kiosco para clientes (SCRUM-145)
 
 **Resumen:**
@@ -687,3 +708,22 @@ consigna. Cada integrante agrega su propia entrada al usar una IA.
     - Agregadas **8 pruebas automatizadas** en `transactions/tests/test_scrum_145_cash_web_restriction.py`.
     - Suite global: **691/691 tests OK** y compilación Sphinx HTML exitosa bajo `-W`.
     - Documentación técnica en `docs/documentacion/SCRUM-145.md` y actualización de `RESOLUCION_TAREAS_IA.md`.
+
+---
+
+## Armando Machuca — 29/11/2026 — Antigravity
+
+**Contexto:** Sprint 5 / Clientes — Fix del botón eliminar cliente con confirmación y baja lógica segura (SCRUM-146)
+
+**Resumen:**
+- Reparé el flujo completo de eliminación de clientes en `customers/views.py` y `templates/customers/cliente_confirm_delete.html`:
+  - **Backend (`customers/views.py`):**
+    - Helpers `_get_cliente_linked_summary()` y `_safe_delete_or_inactivate_cliente()` para detectar transacciones, cuentas (`PaymentMethod` / `ReceivingMethod`) y asignaciones (`CustomerUserAssignment`) antes de intentar `delete()`.
+    - Si existen registros vinculados (o ante `ProtectedError` / `IntegrityError`), se ejecuta inactivación lógica (`is_active=False`) tanto en `ClienteDeleteView` como en `ClienteDetailAPIView.delete()`.
+  - **Frontend (`templates/customers/cliente_confirm_delete.html`):**
+    - Corregí el listener JS que deshabilitaba `#confirmDeleteBtn` en `click` (abortando el submit del formulario) para hacerlo en el evento `submit` de `#deleteCustomerForm`.
+    - Añadí aviso contextual y etiqueta diferenciada (`Confirmar Baja Lógica`) cuando el cliente tiene vínculos.
+  - **Calidad y Documentación:**
+    - Agregadas **5 pruebas automatizadas** en `customers/tests_scrum_146_safe_delete.py`.
+    - Suite global: **688/688 tests OK** y compilación Sphinx HTML exitosa bajo `-W`.
+    - Documentación técnica en `docs/documentacion/SCRUM-146.md` y actualización de `RESOLUCION_TAREAS_IA.md`.

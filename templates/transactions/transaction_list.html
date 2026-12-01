@@ -121,6 +121,9 @@
                                     <a href="{% url 'transactions:detail' pk=tx.pk %}" style="color: var(--primary); text-decoration: none;">
                                         {{ tx.codigo_referencia }}
                                     </a>
+                                    <div style="font-size: 0.75rem; font-weight: 500; color: var(--text-muted); margin-top: 0.15rem;">
+                                        {{ tx.cliente.nombre }}{% if tx.usuario %} · {{ tx.usuario.username }}{% endif %}
+                                    </div>
                                 </td>
                                 <td style="padding: 0.875rem 1rem;">
                                     <span class="badge {% if tx.tipo_operacion == 'COMPRA' %}badge-min{% else %}badge-may{% endif %}" style="font-size: 0.7rem;">
