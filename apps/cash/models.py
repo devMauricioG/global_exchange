@@ -572,6 +572,150 @@ class CashMovement(models.Model):
         super().delete(*args, **kwargs)
 
 
+# ==============================================================================
+# SCRUM-139 — Ajuste de Apertura por Descuadre contra Turno Previo
+# ==============================================================================
+
+
+class AjusteMotivo(models.TextChoices):
+    """Motivos formales de ajuste de apertura por descuadre entre turnos."""
+
+    SOBRANTE_PREVIO = 'SOBRANTE_PREVIO', 'Sobrante del turno anterior'
+    FALTANTE_PREVIO = 'FALTANTE_PREVIO', 'Faltante del turno anterior'
+    DESCUADRE_ADMINISTRATIVO = 'DESCUADRE_ADMINISTRATIVO', 'Descuadre administrativo autorizado'
+    DOTACION_PARCIAL = 'DOTACION_PARCIAL', 'Dotación parcial desde bóveda'
+    OTRO = 'OTRO', 'Otro motivo justificado'
+
+
+class AjusteCaja(models.Model):
+    """
+    Registro inmutable de ajuste de apertura por descuadre entre el saldo final
+    del turno previo de la caja y el fondo inicial declarado en el turno nuevo (SCRUM-139).
+
+    Se genera automáticamente cuando al abrir un turno se detecta una diferencia
+    por divisa entre ``CashRegister.final_balances_json`` del último cierre y los
+    saldos iniciales declarados en la nueva apertura.
+
+    :ivar shift: Turno de caja recién abierto donde se detectó el descuadre.
+    :ivar previous_shift: Turno anterior cuyo saldo final se compara.
+    :ivar currency: Divisa en la que se detectó la discrepancia.
+    :ivar previous_final_balance: Saldo final registrado del turno previo en esta divisa.
+    :ivar declared_initial_balance: Fondo inicial declarado por el cajero en la apertura.
+    :ivar difference: Diferencia matemática (declarado − previo). + sobrante, − faltante.
+    :ivar motivo: Clasificación formal del ajuste.
+    :ivar motivo_detalle: Justificación textual obligatoria del descuadre.
+    :ivar created_by: Usuario que ejecutó la apertura generando el ajuste.
+    :ivar keycloak_user_id: ID inmutable del usuario en Keycloak para auditoría.
+    :ivar created_at: Marca temporal inmutable de creación.
+    """
+
+    shift = models.ForeignKey(
+        CashShift,
+        on_delete=models.PROTECT,
+        related_name='ajustes_apertura',
+        verbose_name='Turno de Apertura',
+        help_text='Turno recién abierto en el que se detectó el descuadre.',
+    )
+    previous_shift = models.ForeignKey(
+        CashShift,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='ajustes_cierre_vinculados',
+        verbose_name='Turno Previo',
+        help_text='Turno cuyo saldo final se usa como referencia de comparación.',
+    )
+    currency = models.ForeignKey(
+        'rates.Currency',
+        on_delete=models.PROTECT,
+        related_name='ajustes_apertura',
+        verbose_name='Divisa',
+    )
+    previous_final_balance = models.DecimalField(
+        max_digits=18,
+        decimal_places=4,
+        default=Decimal('0.0000'),
+        verbose_name='Saldo Final Turno Previo',
+        help_text='Monto registrado como saldo final del turno anterior para esta divisa.',
+    )
+    declared_initial_balance = models.DecimalField(
+        max_digits=18,
+        decimal_places=4,
+        default=Decimal('0.0000'),
+        verbose_name='Fondo Inicial Declarado',
+        help_text='Monto declarado por el cajero como fondo de apertura.',
+    )
+    difference = models.DecimalField(
+        max_digits=18,
+        decimal_places=4,
+        default=Decimal('0.0000'),
+        verbose_name='Diferencia (Declarado − Previo)',
+        help_text='Positivo = sobrante, Negativo = faltante.',
+    )
+    motivo = models.CharField(
+        max_length=32,
+        choices=AjusteMotivo.choices,
+        default=AjusteMotivo.OTRO,
+        verbose_name='Motivo Formal',
+    )
+    motivo_detalle = models.TextField(
+        blank=True,
+        verbose_name='Justificación del Descuadre',
+        help_text='Explicación formal obligatoria si hay diferencias significativas.',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='ajustes_apertura_creados',
+        verbose_name='Registrado por',
+    )
+    keycloak_user_id = models.CharField(
+        max_length=255,
+        blank=True,
+        db_index=True,
+        verbose_name='Keycloak User ID',
+        help_text='Auditoría inmutable (RF-24).',
+    )
+    created_at = models.DateTimeField(
+        default=timezone.now,
+        editable=False,
+        db_index=True,
+        verbose_name='Fecha y Hora de Registro',
+    )
+
+    class Meta:
+        verbose_name = 'Ajuste de Apertura de Caja'
+        verbose_name_plural = 'Ajustes de Apertura de Caja'
+        ordering = ['-created_at']
+
+    def __str__(self) -> str:
+        signo = '+' if self.difference >= 0 else ''
+        return (
+            f"Ajuste {self.currency.code} {signo}{self.difference:,.4f} — "
+            f"{self.get_motivo_display()} ({self.shift.shift_number})"
+        )
+
+    def clean(self) -> None:
+        super().clean()
+        if self.pk is not None:
+            raise ValidationError(
+                'Los ajustes de apertura son inmutables por normativa de auditoría y '
+                'no admiten modificaciones.'
+            )
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        if self.pk:
+            raise ValidationError(
+                'Los ajustes de apertura son registros inmutables de auditoría.'
+            )
+        super().save(*args, **kwargs)
+
+    def delete(self, *args: Any, **kwargs: Any) -> None:
+        raise ValidationError(
+            'Los registros de ajuste de apertura no pueden ser eliminados del sistema.'
+        )
+
+
 # Alias en español para integración fluida de dominio
 Caja = CashRegister
 TurnoCaja = CashShift

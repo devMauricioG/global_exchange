@@ -18,6 +18,8 @@ from django.utils import timezone
 
 from rates.models import Currency
 from .models import (
+    AjusteCaja,
+    AjusteMotivo,
     CashMovement,
     CashRegister,
     CashRegisterStatus,
@@ -65,9 +67,15 @@ class CashService:
         keycloak_user_id: str = '',
         opening_notes: str = '',
         denominations_breakdown: Optional[Dict[str, Any]] = None,
+        adjustment_reason: str = '',
     ) -> CashShift:
         """
-        Abre formalmente un turno de caja con registro de fondo inicial (RF-22, RN05).
+        Abre formalmente un turno de caja con registro de fondo inicial (RF-22, RN05)
+        y validación automática de descuadre contra el turno previo (SCRUM-139).
+
+        Si el fondo inicial declarado difiere del saldo final del último turno cerrado
+        en esta caja, se genera automáticamente un registro ``AjusteCaja`` por cada divisa
+        con discrepancia, garantizando trazabilidad de auditoría completa.
 
         :param cash_register: Puesto físico de atención.
         :param cashier: Usuario cajero asignado.
@@ -75,6 +83,7 @@ class CashService:
         :param keycloak_user_id: Identificador inmutable sub del cajero en Keycloak.
         :param opening_notes: Observaciones o justificación de apertura.
         :param denominations_breakdown: Desglose físico de billetes iniciales.
+        :param adjustment_reason: Justificación formal si hay descuadre contra el turno previo.
         :return: Instancia creada de :class:`CashShift`.
         :raises CashRegisterError: Si la caja está deshabilitada o ya posee un turno abierto.
         :raises CashShiftError: Si el cajero ya posee otro turno abierto en simultáneo.
@@ -146,6 +155,18 @@ class CashService:
                     keycloak_user_id=keycloak_user_id,
                 )
 
+        # ======================================================================
+        # SCRUM-139 — Validación de descuadre contra turno previo
+        # ======================================================================
+        adjustments = cls._detect_and_create_opening_adjustments(
+            shift=shift,
+            cash_register=cash_register,
+            normalized_initial=normalized_initial,
+            cashier=cashier,
+            keycloak_user_id=keycloak_user_id,
+            adjustment_reason=adjustment_reason,
+        )
+
         # Actualizar estado de la caja física
         cash_register.status = CashRegisterStatus.OPEN
         cash_register.current_cashier = cashier
@@ -154,13 +175,112 @@ class CashService:
         cash_register.save(update_fields=['status', 'current_cashier', 'initial_balances_json', 'opened_at', 'updated_at'])
 
         logger.info(
-            "Turno de caja %s abierto en %s por cajero %s (Keycloak: %s)",
+            "Turno de caja %s abierto en %s por cajero %s (Keycloak: %s). Ajustes de apertura: %d",
             shift_number,
             cash_register.register_code,
             cashier.username,
             keycloak_user_id,
+            len(adjustments),
         )
         return shift
+
+    @classmethod
+    def get_previous_shift_final_balances(
+        cls,
+        cash_register: CashRegister,
+    ) -> tuple[Optional['CashShift'], Dict[str, Decimal]]:
+        """
+        Obtiene el turno previo cerrado más reciente de la caja y su saldo final por divisa.
+
+        :return: Tupla (turno_previo, dict_saldos_finales). Si no hay turno previo, retorna (None, {}).
+        """
+        previous_shift = (
+            CashShift.objects
+            .filter(
+                cash_register=cash_register,
+                status__in=[ShiftStatus.CLOSED, ShiftStatus.RECONCILED, ShiftStatus.DISCREPANCY],
+            )
+            .order_by('-closed_at', '-id')
+            .first()
+        )
+
+        if not previous_shift:
+            return None, {}
+
+        final_balances: Dict[str, Decimal] = {}
+        for code, val in previous_shift.final_balances_json.items():
+            final_balances[code.upper()] = Decimal(str(val))
+
+        return previous_shift, final_balances
+
+    @classmethod
+    def _detect_and_create_opening_adjustments(
+        cls,
+        shift: CashShift,
+        cash_register: CashRegister,
+        normalized_initial: Dict[str, str],
+        cashier: Any,
+        keycloak_user_id: str = '',
+        adjustment_reason: str = '',
+    ) -> List['AjusteCaja']:
+        """
+        Compara el fondo inicial declarado contra el saldo final del turno previo
+        y crea registros AjusteCaja inmutables para cada divisa con discrepancia (SCRUM-139).
+        """
+        previous_shift, previous_finals = cls.get_previous_shift_final_balances(cash_register)
+
+        if not previous_shift:
+            return []
+
+        adjustments: List[AjusteCaja] = []
+        all_currencies = set(previous_finals.keys()) | {k.upper() for k in normalized_initial.keys()}
+
+        for code in sorted(all_currencies):
+            prev_val = previous_finals.get(code, Decimal('0.0000'))
+            init_val = Decimal(normalized_initial.get(code, '0.0000'))
+            diff = init_val - prev_val
+
+            if diff == Decimal('0.0000'):
+                continue
+
+            # Determinar motivo formal
+            if diff > Decimal('0.0000'):
+                motivo = AjusteMotivo.SOBRANTE_PREVIO
+            else:
+                motivo = AjusteMotivo.FALTANTE_PREVIO
+
+            try:
+                currency_obj = Currency.objects.get(code=code)
+            except Currency.DoesNotExist:
+                logger.warning("Divisa %s no encontrada al generar ajuste de apertura.", code)
+                continue
+
+            ajuste = AjusteCaja(
+                shift=shift,
+                previous_shift=previous_shift,
+                currency=currency_obj,
+                previous_final_balance=prev_val,
+                declared_initial_balance=init_val,
+                difference=diff,
+                motivo=motivo,
+                motivo_detalle=adjustment_reason or f"Descuadre detectado automáticamente al abrir turno {shift.shift_number}.",
+                created_by=cashier,
+                keycloak_user_id=keycloak_user_id,
+            )
+            ajuste.save()
+            adjustments.append(ajuste)
+
+            logger.info(
+                "Ajuste de apertura SCRUM-139: %s %s — Previo: %s, Declarado: %s, Diff: %s%s",
+                code,
+                motivo,
+                prev_val,
+                init_val,
+                '+' if diff > 0 else '',
+                diff,
+            )
+
+        return adjustments
 
     @classmethod
     @db_transaction.atomic
