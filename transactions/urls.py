@@ -4,6 +4,10 @@ Rutas URL para la aplicación de Transacciones Cambiarias (transactions).
 
 from django.urls import include, path
 from transactions.views import (
+    TransactionAnalyticsApiView,
+    TransactionAnalyticsExportCsvView,
+    TransactionAnalyticsExportPdfView,
+    TransactionAnalyticsReportView,
     TransactionCancelApiView,
     TransactionCancelView,
     TransactionCreateApiView,
@@ -41,6 +45,11 @@ urlpatterns = [
     path('api/kude/<str:identifier>/', TransactionKudeConsultaApiView.as_view(), name='kude_api'),
     path('api/create/', TransactionCreateApiView.as_view(), name='api_create'),
     path('api/<int:pk>/cancel/', TransactionCancelApiView.as_view(), name='api_cancel'),
+    # Reportes Analíticos y Rentabilidad Cambiaria (SCRUM-151)
+    path('reports/', TransactionAnalyticsReportView.as_view(), name='analytics_report'),
+    path('reports/export/csv/', TransactionAnalyticsExportCsvView.as_view(), name='analytics_export_csv'),
+    path('reports/export/pdf/', TransactionAnalyticsExportPdfView.as_view(), name='analytics_export_pdf'),
+    path('api/analytics/', TransactionAnalyticsApiView.as_view(), name='api_analytics'),
     # Terminal de autoservicio Kiosco
     path('kiosk/', include('transactions.kiosk_urls')),
 ]

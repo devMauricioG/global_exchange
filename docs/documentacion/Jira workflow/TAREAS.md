@@ -176,7 +176,7 @@ TAREAS
 
 *SCRUM-150: Enriquecimiento de datos semilla (seed_data) para cajas, turnos y usuarios.*Descripción: Actualizar customers/management/commands/seed_data.py para precargar de forma idempotente las cajas de sucursal y tótem, turnos con saldos en múltiples divisas, usuarios con rol cajero y clientes con medios de pago completos. *Principal: SCRUM-133.*Sprint: SCRUM Sprint 6. *Asignado a: Felipe Rivas.*Bloquea: SCRUM-153.*Estado: Por Hacer.
 
-*SCRUM-151: Módulo de reportes analíticos de transacciones y rentabilidad cambiaria.*Descripción: Desarrollar en apps/transactions/ las vistas y consultas agregadas para calcular el volumen operado, margen de spread obtenido y comisiones por segmento con filtros temporales. *Principal: SCRUM-134.*Sprint: SCRUM Sprint 6. *Asignado a: Mauricio González.*Bloquea: SCRUM-152.*Estado: Por Hacer.
+*SCRUM-151: Módulo de reportes analíticos de transacciones y rentabilidad cambiaria.*Descripción: Desarrollar en apps/transactions/ las vistas y consultas agregadas para calcular el volumen operado, margen de spread obtenido y comisiones por segmento con filtros temporales. *Principal: SCRUM-134.*Sprint: SCRUM Sprint 6. *Asignado a: Mauricio González.*Bloquea: SCRUM-152.*Estado: Finalizado.
 
 *SCRUM-152: Tablero interactivo de control de ganancias y evolución de tasas.*Descripción: Diseñar en frontend (templates/transactions/dashboard_profits.html) el dashboard con gráficos de tendencias de volumen y utilidades netas integrando Chart.js responsivo. *Principal: SCRUM-134.*Sprint: SCRUM Sprint 6. *Asignado a: Mauricio González.*Bloquea: SCRUM-154.*Estado: Por Hacer.
 

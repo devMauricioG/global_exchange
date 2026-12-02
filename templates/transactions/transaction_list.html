@@ -1,6 +1,5 @@
 {% extends "base.html" %}
-{% load currency_filters %}
-{% load currency_filters %}
+{% load currency_filters auth_tags %}
 
 {% block title %}Registro de Transacciones — Global Exchange{% endblock %}
 
@@ -20,9 +19,16 @@
                 {% endif %}
             </p>
         </div>
-        <a href="{% url 'rates:rate_calculator' %}" class="btn btn-primary">
-            🧮 Nueva Cotización
-        </a>
+        <div style="display: flex; gap: 0.65rem; flex-wrap: wrap;">
+            {% if user|has_any_role:"admin,operator" %}
+                <a href="{% url 'transactions:analytics_report' %}" class="btn btn-secondary">
+                    📊 Reporte Analítico
+                </a>
+            {% endif %}
+            <a href="{% url 'rates:rate_calculator' %}" class="btn btn-primary">
+                🧮 Nueva Cotización
+            </a>
+        </div>
     </div>
 
     <!-- KPIs Bar -->

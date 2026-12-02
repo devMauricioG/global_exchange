@@ -785,3 +785,22 @@ consigna. Cada integrante agrega su propia entrada al usar una IA.
     - Agregadas **4 pruebas automatizadas** en `apps/invoicing/tests/test_scrum_143_contingency.py`.
     - Suite global completa: **766/766 tests OK** y build Sphinx HTML sin errores propios.
     - Documentación técnica en `docs/documentacion/SCRUM-143.md` y actualización de `RESOLUCION_TAREAS_IA.md` y `TAREAS.md`.
+
+---
+
+## Mauricio González — 02/12/2026 — Antigravity
+
+**Contexto:** Sprint 6 / Inteligencia Financiera — Módulo de reportes analíticos de transacciones y rentabilidad cambiaria (SCRUM-151)
+
+**Resumen:**
+- Diseñé e implementé el módulo de reportes analíticos y rentabilidad cambiaria en `transactions/`:
+  - **Servicio Analítico y Exportación (`transactions/analytics.py`, `transactions/services.py`):**
+    - Creé `TransactionAnalyticsService` con filtros combinables (`period`, `fecha_desde`/`fecha_hasta`, `moneda`, `segmento`, `tipo_operacion`, `estado`, `sucursal` incluyendo `ONLINE`, y `caja_id`), normalización multi-divisa a PYG, cálculo de margen de spread considerando descuentos por segmento (`SegmentCommission`), desglose por segmento/par/sucursal, serie temporal diaria (`daily_series`) y serie histórica de tasas (`rate_evolution`).
+    - Implementé exportación CSV UTF-8 con BOM y `TransactionReportPdfGenerator` (PDF-1.4 nativo sin dependencias externas).
+  - **Vistas, API JSON y Plantilla (`transactions/views.py`, `urls.py`, `templates/transactions/analytics_report.html`, `templates/base.html`, `templates/transactions/transaction_list.html`):**
+    - Agregué `/transactions/reports/`, `/transactions/reports/export/csv/`, `/transactions/reports/export/pdf/` y `/transactions/api/analytics/` protegidos por RBAC (`admin`, `operator`).
+    - Integré el acceso `📊 Reportes Analíticos` en el sidebar lateral y en `transaction_list.html`.
+  - **Calidad y Documentación:**
+    - Agregadas **4 pruebas automatizadas** en `transactions/tests/test_scrum_151_analytics.py`.
+    - Suite global completa: **770/770 tests OK** y compilación Sphinx HTML con `transactions.analytics` exitosa.
+    - Documentación técnica en `docs/documentacion/SCRUM-151.md` y actualización de `RESOLUCION_TAREAS_IA.md` y `TAREAS.md`.
