@@ -1329,26 +1329,35 @@ class TransactionService:
     ) -> Dict[str, Any]:
         """
         Emite y persiste de manera resiliente la Factura Electrónica (SIFEN y KuDE)
-        para una transacción liquidada (SCRUM-142).
+        para una transacción liquidada (SCRUM-142 / SCRUM-143).
 
         - Utiliza ``get_invoice_provider()`` (``MockInvoiceProvider`` por defecto, o
           ``FacturaSeguraProvider`` si ``FACTURA_SEGURA_LIVE_ENABLED=True``).
         - Aísla cada intento de persistencia dentro de savepoints ``transaction.atomic()``
           para que una falla de red, cuota o integridad nunca envenene la transacción DB externa.
-        - Si el proveedor principal falla, realiza fallback inmediato a ``MockInvoiceProvider``
-          y ``KudeService`` sin propagar errores de conexión hacia el cliente Kiosco.
+        - Si la API real de FacturaSegura falla o no responde, liquida la operación igualmente,
+          registra la factura en estado ``CONTINGENCIA`` y encola el reintento en
+          ``InvoiceRetryQueue`` mediante ``InvoiceContingencyService`` (SCRUM-143).
+        - En modo local simulado (``FACTURA_SEGURA_LIVE_ENABLED=False``), realiza fallback
+          inmediato a ``MockInvoiceProvider`` sin propagar errores de conexión al cliente Kiosco.
         """
+        from django.conf import settings
         from apps.invoicing.models import FacturaElectronica
-        from apps.invoicing.providers import MockInvoiceProvider, get_invoice_provider
-        from apps.invoicing.services import InvoiceService
+        from apps.invoicing.providers import FacturaSeguraProvider, MockInvoiceProvider, get_invoice_provider
+        from apps.invoicing.services import InvoiceContingencyService, InvoiceService
         from .kude_service import KudeService
 
         factura_sifen = FacturaElectronica.objects.filter(transaction=tx).first()
         used_fallback = False
         fallback_reason = ''
+        en_contingencia = bool(factura_sifen and factura_sifen.estado_sifen == FacturaElectronica.EstadoSifen.CONTINGENCIA)
+        retry_queue_entry = None
 
         if not factura_sifen:
             provider = get_invoice_provider()
+            is_live_provider = isinstance(provider, FacturaSeguraProvider) or bool(
+                getattr(settings, 'FACTURA_SEGURA_LIVE_ENABLED', False)
+            )
             try:
                 with transaction.atomic():
                     invoice_response = provider.emitir_factura(tx, is_test=is_test)
@@ -1356,39 +1365,61 @@ class TransactionService:
             except Exception as exc:
                 fallback_reason = str(exc)
                 used_fallback = True
-                logger.warning(
-                    "Falla en emisión SIFEN con %s para %s (%s). Aplicando respaldo MockInvoiceProvider.",
-                    provider.__class__.__name__,
-                    tx.codigo_referencia,
-                    exc,
-                )
-                try:
-                    with transaction.atomic():
-                        mock_provider = MockInvoiceProvider()
-                        mock_resp = mock_provider.emitir_factura(tx, is_test=is_test)
-                        if FacturaElectronica.objects.filter(cdc=mock_resp.cdc).exists():
-                            from apps.invoicing.calculators import generate_cdc
-                            from apps.invoicing.providers.mock import build_de_payload_from_transaction
-                            import uuid as _uuid
-
-                            de_data = build_de_payload_from_transaction(tx, est='001', pun_exp='001', use_configured_range=False)
-                            de_data['CDC'] = generate_cdc(
-                                tipo_documento='01',
-                                ruc_emisor=de_data['dRucEm'],
-                                dv_emisor=de_data['dDVEmi'],
-                                establecimiento=de_data['dEst'],
-                                punto_expedicion=de_data['dPunExp'],
-                                numero_documento=de_data['dNumDoc'],
-                                codigo_seguridad=str(_uuid.uuid4().int % 1_000_000_000).zfill(9),
-                            )
-                            mock_resp = mock_provider.generar_de(de_data, is_test=is_test)
-                        factura_sifen, _ = InvoiceService.get_or_create_for_transaction(tx, mock_resp)
-                except Exception as mock_exc:
+                if is_live_provider:
                     logger.warning(
-                        "Falla secundaria al persistir FacturaElectronica simulada para %s: %s",
+                        "SCRUM-143: Falló emisión real SIFEN con %s para %s (%s). Activando CONTINGENCIA y cola de reintentos.",
+                        provider.__class__.__name__,
                         tx.codigo_referencia,
-                        mock_exc,
+                        exc,
                     )
+                    try:
+                        with transaction.atomic():
+                            factura_sifen, retry_queue_entry = InvoiceContingencyService.register_contingency(
+                                tx,
+                                error_message=fallback_reason,
+                                es_simulada=False,
+                            )
+                            en_contingencia = True
+                    except Exception as cont_exc:
+                        logger.warning(
+                            "Falla al registrar contingencia SIFEN para %s: %s",
+                            tx.codigo_referencia,
+                            cont_exc,
+                        )
+                else:
+                    logger.warning(
+                        "Falla en emisión SIFEN con %s para %s (%s). Aplicando respaldo MockInvoiceProvider.",
+                        provider.__class__.__name__,
+                        tx.codigo_referencia,
+                        exc,
+                    )
+                    try:
+                        with transaction.atomic():
+                            mock_provider = MockInvoiceProvider()
+                            mock_resp = mock_provider.emitir_factura(tx, is_test=is_test)
+                            if FacturaElectronica.objects.filter(cdc=mock_resp.cdc).exists():
+                                from apps.invoicing.calculators import generate_cdc
+                                from apps.invoicing.providers.mock import build_de_payload_from_transaction
+                                import uuid as _uuid
+
+                                de_data = build_de_payload_from_transaction(tx, est='001', pun_exp='001', use_configured_range=False)
+                                de_data['CDC'] = generate_cdc(
+                                    tipo_documento='01',
+                                    ruc_emisor=de_data['dRucEm'],
+                                    dv_emisor=de_data['dDVEmi'],
+                                    establecimiento=de_data['dEst'],
+                                    punto_expedicion=de_data['dPunExp'],
+                                    numero_documento=de_data['dNumDoc'],
+                                    codigo_seguridad=str(_uuid.uuid4().int % 1_000_000_000).zfill(9),
+                                )
+                                mock_resp = mock_provider.generar_de(de_data, is_test=is_test)
+                            factura_sifen, _ = InvoiceService.get_or_create_for_transaction(tx, mock_resp)
+                    except Exception as mock_exc:
+                        logger.warning(
+                            "Falla secundaria al persistir FacturaElectronica simulada para %s: %s",
+                            tx.codigo_referencia,
+                            mock_exc,
+                        )
 
         electronic_invoice = None
         try:
@@ -1406,5 +1437,7 @@ class TransactionService:
             'electronic_invoice': electronic_invoice,
             'used_fallback': used_fallback,
             'fallback_reason': fallback_reason,
+            'en_contingencia': en_contingencia,
+            'retry_queue_entry': retry_queue_entry,
             'es_simulada': bool(getattr(factura_sifen, 'es_simulada', True)),
         }

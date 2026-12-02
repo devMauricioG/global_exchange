@@ -1248,6 +1248,11 @@ class KioskTransactApiView(View):
             'cdc_formatted': invoice.cdc_formatted,
             'numero_factura': invoice.numero_factura,
             'timbrado': invoice.timbrado,
+            'estado_sifen': (
+                getattr(invoice_res.get('factura_sifen'), 'estado_sifen', None)
+                or getattr(invoice, 'estado', 'APROBADO')
+            ),
+            'en_contingencia': bool(invoice_res.get('en_contingencia', False)),
             'es_simulada': invoice_res.get('es_simulada', True),
             'invoice_fallback': invoice_res.get('used_fallback', False),
             'kude_view_url': reverse('transactions:kude', kwargs={'pk': tx.id}) + '?source=kiosk',

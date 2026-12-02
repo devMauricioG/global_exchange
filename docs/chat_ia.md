@@ -766,3 +766,22 @@ consigna. Cada integrante agrega su propia entrada al usar una IA.
     - Agregadas **6 pruebas automatizadas** en `transactions/tests/test_scrum_142_kiosk_invoicing_fix.py`.
     - Suite global completa: **762/762 tests OK**.
     - Documentación técnica en `docs/documentacion/SCRUM-142.md` y actualización de `RESOLUCION_TAREAS_IA.md` y `TAREAS.md`.
+
+---
+
+## Mauricio González — 02/12/2026 — Antigravity
+
+**Contexto:** Sprint 6 / Invoicing-SIFEN — Protocolo de contingencia fiscal y encolado de reintentos para SIFEN (SCRUM-143)
+
+**Resumen:**
+- Diseñé e implementé el protocolo completo de contingencia tributaria SIFEN en `apps/invoicing/` e integrado con Kiosco y Caja:
+  - **Modelado y Cola Persistente (`apps/invoicing/models.py`, `types.py`, `transactions/models.py`):**
+    - Agregué el estado `CONTINGENCIA` a `FacturaElectronica`, `ElectronicInvoice` y `EstadoSifenEnum`, junto con el modelo `InvoiceRetryQueue` (`PENDIENTE`, `PROCESANDO`, `SINCRONIZADA`, `AGOTADA`), backoff exponencial y snapshot DE con `iTipEmi='2'`.
+  - **Servicios de Contingencia (`apps/invoicing/services.py`, `transactions/services.py`, `transactions/kude_service.py`):**
+    - Implementé `InvoiceContingencyService` (`register_contingency`, `sync_contingency_invoice`, `process_retry_queue`) y lo integré en `TransactionService.emit_invoice_for_transaction()` para que si `FacturaSeguraProvider` / modo LIVE no responde, la operación se liquide igualmente en efectivo, se asiente en caja y la factura quede en `CONTINGENCIA` encolada para sincronización.
+  - **Operación Web, Admin y CLI (`apps/invoicing/views.py`, `urls.py`, `admin.py`, `management/commands/sync_sifen_contingencies.py`, `templates/`):**
+    - Tablero `/invoicing/contingencia/` (`ContingencyQueueDashboardView`), procesamiento masivo (`ContingencySyncAllView`), enlace en el sidebar (`templates/base.html`), reintento AJAX en `sync_sifen`, badge en `transaction_detail.html`, aviso en el modal de Kiosco (`kiosk_home.html`) y comando `sync_sifen_contingencies`.
+  - **Calidad y Documentación:**
+    - Agregadas **4 pruebas automatizadas** en `apps/invoicing/tests/test_scrum_143_contingency.py`.
+    - Suite global completa: **766/766 tests OK** y build Sphinx HTML sin errores propios.
+    - Documentación técnica en `docs/documentacion/SCRUM-143.md` y actualización de `RESOLUCION_TAREAS_IA.md` y `TAREAS.md`.

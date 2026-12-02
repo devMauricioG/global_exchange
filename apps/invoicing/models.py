@@ -13,6 +13,7 @@ Provee la persistencia formal del Documento Tributario Electrónico (DTE):
 - Bandera de auditoría es_simulada (True para emisiones con MockInvoiceProvider).
 """
 
+from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
 
@@ -46,6 +47,7 @@ class FacturaElectronica(models.Model):
         SOL_APROBACION = 'SOL_APROBACION', 'En Espera de Aprobación'
         ENVIADO_A_SIFEN = 'ENVIADO_A_SIFEN', 'Enviado a SIFEN'
         ERROR_SIFEN = 'ERROR_SIFEN', 'Error SIFEN'
+        CONTINGENCIA = 'CONTINGENCIA', 'En Contingencia (Pendiente SIFEN)'
 
     # Vinculación transaccional
     transaction = models.OneToOneField(
@@ -238,6 +240,11 @@ class FacturaElectronica(models.Model):
         """Determina si la numeración fiscal fue inutilizada."""
         return self.estado_sifen in (self.EstadoSifen.INUTILIZADO, 'Inutilizado')
 
+    @property
+    def is_contingencia(self) -> bool:
+        """Determina si el documento fue emitido en modo contingencia pendiente de envío a SIFEN."""
+        return self.estado_sifen == self.EstadoSifen.CONTINGENCIA
+
     def save_xml_content(self, xml_text: str, filename: Optional[str] = None) -> None:
         """
         Persiste tanto el texto plano como el archivo físico en ``archivo_xml``.
@@ -254,4 +261,98 @@ class FacturaElectronica(models.Model):
         if pdf_bytes:
             fname = filename or f"kude_{self.cdc or self.numero_factura}.pdf"
             self.archivo_pdf.save(fname, ContentFile(pdf_bytes), save=False)
+
+
+class InvoiceRetryQueue(models.Model):
+    """
+    Cola persistente de reintentos para facturas electrónicas emitidas bajo
+    protocolo de contingencia fiscal (SCRUM-143).
+
+    Almacena el estado de sincronización pendiente con el PAC FacturaSegura / SIFEN,
+    el conteo de intentos, el backoff exponencial (`next_retry_at`) y el snapshot del
+    Documento Electrónico para reenvío diferido sin bloquear el flujo de caja presencial.
+    """
+
+    class EstadoCola(models.TextChoices):
+        """Estados del ciclo de vida del trabajo de reintento."""
+        PENDIENTE = 'PENDIENTE', 'Pendiente de Reenvío'
+        PROCESANDO = 'PROCESANDO', 'Procesando Reenvío'
+        SINCRONIZADA = 'SINCRONIZADA', 'Sincronizada con SIFEN'
+        AGOTADA = 'AGOTADA', 'Reintentos Agotados'
+
+    factura = models.OneToOneField(
+        FacturaElectronica,
+        on_delete=models.CASCADE,
+        related_name='retry_queue_entry',
+        verbose_name='Factura Electrónica',
+    )
+    transaction = models.ForeignKey(
+        'transactions.Transaction',
+        on_delete=models.CASCADE,
+        related_name='invoice_retry_entries',
+        verbose_name='Transacción Asociada',
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=EstadoCola.choices,
+        default=EstadoCola.PENDIENTE,
+        db_index=True,
+        verbose_name='Estado de Cola',
+    )
+    attempts = models.PositiveIntegerField(
+        default=0,
+        verbose_name='Intentos Realizados',
+    )
+    max_attempts = models.PositiveIntegerField(
+        default=5,
+        verbose_name='Máximo de Reintentos',
+    )
+    next_retry_at = models.DateTimeField(
+        default=timezone.now,
+        db_index=True,
+        verbose_name='Próximo Reintento',
+    )
+    last_attempt_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Último Intento',
+    )
+    last_error = models.TextField(
+        blank=True,
+        verbose_name='Último Error Registrado',
+    )
+    payload_snapshot = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name='Snapshot DE para Reintento',
+    )
+    resolved_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Fecha de Sincronización Exitosa',
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name='Fecha de Encolado',
+    )
+    updated_at = models.DateTimeField(
+        auto_now=True,
+        verbose_name='Última Actualización',
+    )
+
+    class Meta:
+        verbose_name = 'Reintento de Contingencia SIFEN'
+        verbose_name_plural = 'Cola de Contingencia SIFEN'
+        ordering = ['next_retry_at', '-created_at']
+        indexes = [
+            models.Index(fields=['status', 'next_retry_at']),
+        ]
+
+    def __str__(self) -> str:
+        return f"RetryQueue #{self.pk} [{self.status}] - {self.factura.numero_factura} ({self.attempts}/{self.max_attempts})"
+
+    def compute_next_retry(self) -> timezone.datetime:
+        """Calcula el próximo instante de reintento mediante backoff exponencial (1m..60m)."""
+        delay_minutes = min(60, 2 ** max(0, self.attempts))
+        return timezone.now() + timedelta(minutes=delay_minutes)
 
