@@ -1310,22 +1310,7 @@ class TransactionService:
 
         # 7. Disparo atómico de la Facturación Electrónica (SIFEN / KuDE)
         if emitir_factura:
-            try:
-                from apps.invoicing.providers import get_invoice_provider
-                from apps.invoicing.services import InvoiceService
-                if not hasattr(tx, 'factura_sifen') or tx.factura_sifen is None:
-                    provider = get_invoice_provider()
-                    invoice_response = provider.emitir_factura(tx, is_test=is_test)
-                    InvoiceService.create_from_response(tx, invoice_response)
-            except Exception as exc:
-                logger.warning("Falla al generar FacturaElectronica SIFEN para %s: %s", tx.codigo_referencia, exc)
-
-            try:
-                from .kude_service import KudeService
-                if not hasattr(tx, 'factura_electronica') or tx.factura_electronica is None:
-                    KudeService.get_or_create_invoice(tx)
-            except Exception as exc:
-                logger.warning("Falla al generar ElectronicInvoice KuDE para %s: %s", tx.codigo_referencia, exc)
+            cls.emit_invoice_for_transaction(tx, is_test=is_test)
 
         logger.info(
             "Transacción cambiaria %s liquidada en efectivo exitosamente (Turno %s, Movimientos: %d, Factura emitir=%s).",
@@ -1335,3 +1320,91 @@ class TransactionService:
             emitir_factura,
         )
         return tx
+
+    @classmethod
+    def emit_invoice_for_transaction(
+        cls,
+        tx: Transaction,
+        is_test: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Emite y persiste de manera resiliente la Factura Electrónica (SIFEN y KuDE)
+        para una transacción liquidada (SCRUM-142).
+
+        - Utiliza ``get_invoice_provider()`` (``MockInvoiceProvider`` por defecto, o
+          ``FacturaSeguraProvider`` si ``FACTURA_SEGURA_LIVE_ENABLED=True``).
+        - Aísla cada intento de persistencia dentro de savepoints ``transaction.atomic()``
+          para que una falla de red, cuota o integridad nunca envenene la transacción DB externa.
+        - Si el proveedor principal falla, realiza fallback inmediato a ``MockInvoiceProvider``
+          y ``KudeService`` sin propagar errores de conexión hacia el cliente Kiosco.
+        """
+        from apps.invoicing.models import FacturaElectronica
+        from apps.invoicing.providers import MockInvoiceProvider, get_invoice_provider
+        from apps.invoicing.services import InvoiceService
+        from .kude_service import KudeService
+
+        factura_sifen = FacturaElectronica.objects.filter(transaction=tx).first()
+        used_fallback = False
+        fallback_reason = ''
+
+        if not factura_sifen:
+            provider = get_invoice_provider()
+            try:
+                with transaction.atomic():
+                    invoice_response = provider.emitir_factura(tx, is_test=is_test)
+                    factura_sifen, _ = InvoiceService.get_or_create_for_transaction(tx, invoice_response)
+            except Exception as exc:
+                fallback_reason = str(exc)
+                used_fallback = True
+                logger.warning(
+                    "Falla en emisión SIFEN con %s para %s (%s). Aplicando respaldo MockInvoiceProvider.",
+                    provider.__class__.__name__,
+                    tx.codigo_referencia,
+                    exc,
+                )
+                try:
+                    with transaction.atomic():
+                        mock_provider = MockInvoiceProvider()
+                        mock_resp = mock_provider.emitir_factura(tx, is_test=is_test)
+                        if FacturaElectronica.objects.filter(cdc=mock_resp.cdc).exists():
+                            from apps.invoicing.calculators import generate_cdc
+                            from apps.invoicing.providers.mock import build_de_payload_from_transaction
+                            import uuid as _uuid
+
+                            de_data = build_de_payload_from_transaction(tx, est='001', pun_exp='001', use_configured_range=False)
+                            de_data['CDC'] = generate_cdc(
+                                tipo_documento='01',
+                                ruc_emisor=de_data['dRucEm'],
+                                dv_emisor=de_data['dDVEmi'],
+                                establecimiento=de_data['dEst'],
+                                punto_expedicion=de_data['dPunExp'],
+                                numero_documento=de_data['dNumDoc'],
+                                codigo_seguridad=str(_uuid.uuid4().int % 1_000_000_000).zfill(9),
+                            )
+                            mock_resp = mock_provider.generar_de(de_data, is_test=is_test)
+                        factura_sifen, _ = InvoiceService.get_or_create_for_transaction(tx, mock_resp)
+                except Exception as mock_exc:
+                    logger.warning(
+                        "Falla secundaria al persistir FacturaElectronica simulada para %s: %s",
+                        tx.codigo_referencia,
+                        mock_exc,
+                    )
+
+        electronic_invoice = None
+        try:
+            with transaction.atomic():
+                electronic_invoice = KudeService.get_or_create_invoice(tx)
+        except Exception as kude_exc:
+            logger.warning(
+                "Falla al generar ElectronicInvoice KuDE para %s: %s",
+                tx.codigo_referencia,
+                kude_exc,
+            )
+
+        return {
+            'factura_sifen': factura_sifen,
+            'electronic_invoice': electronic_invoice,
+            'used_fallback': used_fallback,
+            'fallback_reason': fallback_reason,
+            'es_simulada': bool(getattr(factura_sifen, 'es_simulada', True)),
+        }

@@ -745,3 +745,24 @@ consigna. Cada integrante agrega su propia entrada al usar una IA.
     - Agregadas **6 pruebas unitarias e integración** en `transactions/tests/test_scrum_137_cash_kiosk_validation.py`.
     - Suite global: **707/707 tests OK** y compilación Sphinx HTML exitosa bajo `-W`.
     - Documentación técnica en `docs/documentacion/SCRUM-137.md`, actualización de `RESOLUCION_TAREAS_IA.md` y `TAREAS.md`.
+
+---
+
+## Mauricio González — 02/12/2026 — Antigravity
+
+**Contexto:** Sprint 6 / Kiosko-SIFEN — Fix del botón de confirmar en Kiosko, estabilización de `MockInvoiceProvider` y soporte FacturaSegura TEST (SCRUM-142)
+
+**Resumen:**
+- Resolví el fallo de `"Ocurrió un error de conexión al emitir la factura electrónica."` al confirmar operaciones en el Kiosco:
+  - **Emisión resiliente con savepoints (`transactions/services.py`, `transactions/kiosk_views.py`, `transactions/kude_service.py`):**
+    - Creé `TransactionService.emit_invoice_for_transaction()`, invocado desde `process_cash_payment()` y `KioskTransactApiView`, aislando con savepoints `transaction.atomic()` la llamada a `get_invoice_provider()` y el fallback inmediato a `MockInvoiceProvider` + `KudeService` sin envenenar la transacción PostgreSQL.
+    - Garantizé respuestas JSON estructuradas en `KioskTransactApiView.post()` ante cualquier excepción y recuperación ante colisión de CDC en `KudeService.get_or_create_invoice()`.
+  - **Estabilización de Providers y FacturaSegura TEST (`apps/invoicing/`, `config/settings/base.py`, `config/settings/test.py`):**
+    - Extraje el helper compartido `build_de_payload_from_transaction()` asegurando `dEst`, `dPunExp` y `dNumDoc` como texto de 7 dígitos con ceros iniciales (con rangos configurables por entorno para TEST, ej. `001`/`003` y `0000228–0000239`).
+    - Conecté `FacturaSeguraProvider.emitir_factura()` a `calcular_de` + `generar_de` en modo live respetando `LiveModeDisabledError` y blindaje UTF-8/latin1 en el generador PDF de `MockInvoiceProvider`.
+  - **Frontend Kiosco (`templates/kiosk/kiosk_home.html`):**
+    - Parseo seguro mediante `res.text()` + `JSON.parse()` diferenciando respuestas HTTP no-JSON de errores reales de red.
+  - **Calidad y Documentación:**
+    - Agregadas **6 pruebas automatizadas** en `transactions/tests/test_scrum_142_kiosk_invoicing_fix.py`.
+    - Suite global completa: **762/762 tests OK**.
+    - Documentación técnica en `docs/documentacion/SCRUM-142.md` y actualización de `RESOLUCION_TAREAS_IA.md` y `TAREAS.md`.

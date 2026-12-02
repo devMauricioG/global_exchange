@@ -42,6 +42,7 @@ Este documento recopila de manera ordenada las tareas desarrolladas con asistenc
 | **SCRUM-145** | Restricción de efectivo en órdenes web y visibilidad clara de Kiosco para clientes | Sprint 5 / Kiosk | Armando Machuca | Finalizado |
 | **SCRUM-146** | Fix del botón eliminar cliente con confirmación y baja lógica segura | Sprint 5 / Clientes | Armando Machuca | Finalizado |
 | **SCRUM-137** | Servicio de validación de saldo en caja y asentamiento atómico de movimientos | Sprint 6 / Kiosko-Caja | Mauricio González | Finalizado |
+| **SCRUM-142** | Fix del botón de confirmar en Kiosko, estabilización de MockInvoiceProvider y soporte FacturaSegura TEST | Sprint 6 / Kiosko-SIFEN | Mauricio González | Finalizado |
 
 
 ---
@@ -1114,5 +1115,39 @@ Este documento recopila de manera ordenada las tareas desarrolladas con asistenc
   * `templates/cash/shift_detail.html`
   * `transactions/tests/test_scrum_137_cash_kiosk_validation.py`
   * `docs/documentacion/SCRUM-137.md`
+  * `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`
+  * `docs/chat_ia.md`
+
+---
+
+### 35. SCRUM-142: Fix del botón de confirmar en Kiosko, estabilización de MockInvoiceProvider y configuración FacturaSegura TEST
+
+* **Objetivo:** Corregir la captura de excepciones y aislamiento transaccional durante la emisión de facturas desde Kiosco y pagos en efectivo, garantizando que `MockInvoiceProvider` devuelva el comprobante de forma inmediata sin disparar alertas de error de conexión, y parametrizar los rangos/cabeceras para el ambiente TEST de FacturaSegura.
+* **Aportes y Solución con IA:**
+  * **Emisión Resiliente con Savepoints (`transactions/services.py`, `transactions/kiosk_views.py`, `transactions/kude_service.py`):**
+    * Implementación de `TransactionService.emit_invoice_for_transaction()`, reutilizado por `process_cash_payment()` y `KioskTransactApiView`, aislando en savepoints `transaction.atomic()` la emisión con `get_invoice_provider()` y el fallback inmediato hacia `MockInvoiceProvider` + `KudeService`.
+    * Manejo estructurado de errores JSON en `KioskTransactApiView.post()` y recuperación ante colisión de CDC en `KudeService.get_or_create_invoice()`.
+  * **Estabilización de Proveedores y Parametrización TEST (`apps/invoicing/`, `config/settings/base.py`, `config/settings/test.py`):**
+    * Helper compartido `build_de_payload_from_transaction()` asegurando `dEst`, `dPunExp` y `dNumDoc` como cadena de 7 dígitos con ceros iniciales (con soporte de rangos configurados por entorno, ej. `001` / `003` y `0000228–0000239`).
+    * Integración de `FacturaSeguraProvider.emitir_factura()` con `calcular_de` + `generar_de` en modo live y bloqueo `LiveModeDisabledError` cuando está desactivado.
+  * **Parseo Seguro en Frontend (`templates/kiosk/kiosk_home.html`):**
+    * Reemplazo de `res.json()` directo por `res.text()` + `JSON.parse()` para evitar confundir respuestas HTTP 403/500 con errores de conexión de red.
+  * **Pruebas y Verificación:**
+    * 6 nuevas pruebas unitarias e integración en `transactions/tests/test_scrum_142_kiosk_invoicing_fix.py`.
+    * Suite global completa: **762/762 tests OK** sin regresiones.
+* **Archivos intervenidos:**
+  * `transactions/services.py`
+  * `transactions/kiosk_views.py`
+  * `transactions/kude_service.py`
+  * `apps/invoicing/providers/mock.py`
+  * `apps/invoicing/providers/facturasegura.py`
+  * `apps/invoicing/services.py`
+  * `config/settings/base.py`
+  * `config/settings/test.py`
+  * `templates/kiosk/kiosk_home.html`
+  * `.env.example`
+  * `transactions/tests/test_scrum_142_kiosk_invoicing_fix.py`
+  * `docs/documentacion/SCRUM-142.md`
+  * `docs/documentacion/Jira workflow/TAREAS.md`
   * `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`
   * `docs/chat_ia.md`

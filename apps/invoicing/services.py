@@ -85,15 +85,15 @@ class InvoiceService:
         with db_transaction.atomic():
             factura = FacturaElectronica(
                 transaction=transaction,
-                cdc=invoice_response.cdc,
-                numero_factura=numero,
-                ruc_receptor=ruc_receptor,
-                razon_social_receptor=razon_social_receptor,
+                cdc=invoice_response.cdc[:44],
+                numero_factura=numero[:20],
+                ruc_receptor=ruc_receptor[:20],
+                razon_social_receptor=razon_social_receptor[:255],
                 monto_total=monto_total,
-                moneda=moneda,
+                moneda=moneda[:5],
                 estado_sifen=cls._map_estado(invoice_response.estado_sifen),
-                descripcion_sifen=invoice_response.desc_sifen or '',
-                protocolo_autorizacion=invoice_response.protocolo or '',
+                descripcion_sifen=(invoice_response.desc_sifen or '')[:255],
+                protocolo_autorizacion=(invoice_response.protocolo or '')[:100],
                 respuesta_sifen_raw=invoice_response.to_dict(),
                 es_simulada=invoice_response.es_simulada,
             )

@@ -1500,7 +1500,19 @@
                 headers: { 'X-CSRFToken': getCookie('csrftoken') },
                 body: formData
             })
-            .then(res => res.json())
+            .then(async res => {
+                const rawText = await res.text();
+                let data = null;
+                try {
+                    data = rawText ? JSON.parse(rawText) : {};
+                } catch (parseErr) {
+                    throw new Error(`El servidor respondió HTTP ${res.status} sin JSON válido.`);
+                }
+                if (!res.ok && data && !data.error) {
+                    data.error = `Error HTTP ${res.status}`;
+                }
+                return data;
+            })
             .then(data => {
                 btn.disabled = false;
                 btn.innerText = "⚡ CONFIRMAR OPERACION";
@@ -1532,7 +1544,10 @@
                 btn.disabled = false;
                 btn.innerText = "⚡ CONFIRMAR OPERACION";
                 console.error("Error al confirmar:", err);
-                alert("Ocurrió un error de conexión al emitir la factura electrónica.");
+                const msg = (err && err.message && err.message.startsWith('El servidor respondió'))
+                    ? err.message
+                    : "Ocurrió un error de conexión al confirmar la operación.";
+                alert(msg);
             });
         }
 
