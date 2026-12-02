@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load auth_tags %}
 
 {% block title %}Puestos de Atención y Cajas — Global Exchange{% endblock %}
 
@@ -68,6 +69,11 @@
                 <a href="{% url 'cash:shift_detail' reg.current_shift.pk %}" class="btn" style="background: var(--bg-card-hover); color: var(--text-main); font-size: 0.8rem; padding: 0.35rem 0.75rem;">
                     Ver Turno Activo
                 </a>
+                {% if user|has_any_role:"admin,operator" %}
+                <a href="{% url 'cash:shift_status' reg.current_shift.pk %}" class="btn" style="background: var(--primary); color: white; font-size: 0.8rem; padding: 0.35rem 0.75rem; font-weight: 700;">
+                    📊 Arqueo en vivo
+                </a>
+                {% endif %}
                 {% elif reg.status == 'CLOSED' and reg.is_active %}
                 <a href="{% url 'cash:shift_open' %}" class="btn" style="background: var(--success); color: white; font-size: 0.8rem; padding: 0.35rem 0.75rem; font-weight: 700;">
                     Abrir Turno

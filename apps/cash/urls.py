@@ -13,6 +13,7 @@ from .views import (
     CashShiftOpenView,
     CashShiftReceiptView,
     CashShiftStatusApiView,
+    CashShiftStatusView,
 )
 
 app_name = 'cash'
@@ -27,6 +28,7 @@ urlpatterns = [
     path('shifts/close/', CashShiftCloseView.as_view(), name='shift_close_current'),
     path('shifts/<int:pk>/', CashShiftDetailView.as_view(), name='shift_detail'),
     path('shifts/<int:pk>/receipt/', CashShiftReceiptView.as_view(), name='shift_receipt'),
+    path('shifts/<int:pk>/status/', CashShiftStatusView.as_view(), name='shift_status'),
     path('shifts/', CashShiftListView.as_view(), name='shift_list'),
 
     # Movimientos de efectivo

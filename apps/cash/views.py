@@ -333,7 +333,7 @@ class CashShiftCloseView(CashBaseMixin, View):
     el sistema calcula y revela las diferencias matemáticas (sobrante o faltante).
     """
 
-    template_name = 'cash/shift_close.html'
+    template_name = 'cash/cash_shift_close.html'
 
     def get_shift(self, request: HttpRequest, pk: Optional[int] = None) -> CashShift:
         if pk:
@@ -389,7 +389,8 @@ class CashShiftCloseView(CashBaseMixin, View):
                         f"Revise el acta correspondiente."
                     )
 
-                return redirect('cash:shift_receipt', pk=closed_shift.pk)
+                # Resultado del arqueo en la ficha del turno
+                return redirect('cash:shift_detail', pk=closed_shift.pk)
             except ValidationError as err:
                 messages.error(request, str(err))
             except CashError as err:
@@ -442,6 +443,28 @@ class CashShiftReceiptView(CashShiftDetailView):
         context = super().get_context_data(**kwargs)
         context['is_printable_receipt'] = True
         return context
+
+
+class CashShiftStatusView(CashBaseMixin, View):
+    """
+    Arqueo teórico en tiempo real de un turno (SCRUM-140): por divisa muestra
+    saldo inicial + ingresos − egresos = saldo teórico, y los últimos movimientos.
+
+    La página se actualiza sola consultando :class:`CashShiftStatusApiView`. Está reservada
+    a supervisión (admin / operador) para no exponer el saldo teórico al cajero, que cierra
+    el turno con arqueo ciego.
+    """
+
+    template_name = 'cash/cash_shift_status.html'
+    allowed_roles = ['admin', 'operator']
+    permission_denied_message = "El arqueo en vivo está reservado a supervisión y tesorería."
+
+    def get(self, request: HttpRequest, pk: int, *args: Any, **kwargs: Any) -> HttpResponse:
+        shift = get_object_or_404(CashShift.objects.select_related('cash_register', 'cashier'), pk=pk)
+        context = CashService.get_shift_act_data(shift)
+        context['recent_movements'] = list(reversed(context['movements']))[:15]
+        context['refresh_seconds'] = 10
+        return render(request, self.template_name, context)
 
 
 class CashShiftListView(CashBaseMixin, ListView):
@@ -503,6 +526,7 @@ class CashShiftStatusApiView(CashBaseMixin, View):
         if not verify_shift_ownership(request.user, shift):
             raise PermissionDenied("No tiene autorización para consultar saldos de un turno ajeno.")
         summary = CashService.get_shift_summary(shift)
+        recent = shift.movements.select_related('currency').order_by('-created_at', '-id')[:15]
         return JsonResponse({
             'success': True,
             'shift_number': shift.shift_number,
@@ -511,5 +535,18 @@ class CashShiftStatusApiView(CashBaseMixin, View):
             'opened_at': shift.opened_at.isoformat(),
             'closed_at': shift.closed_at.isoformat() if shift.closed_at else None,
             'summary': summary,
+            'recent_movements': [
+                {
+                    'id': m.id,
+                    'created_at': m.created_at.isoformat(),
+                    'movement_type': m.get_movement_type_display(),
+                    'flow': m.flow,
+                    'currency': m.currency.code,
+                    'decimals': m.currency.decimals,
+                    'amount': f"{m.amount:.4f}",
+                    'concept': m.concept,
+                }
+                for m in recent
+            ],
         })
 
