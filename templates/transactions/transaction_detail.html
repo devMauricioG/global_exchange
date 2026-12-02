@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% load currency_filters %}
+{% load currency_filters %}
 
 {% block title %}Transacción {{ transaction.codigo_referencia }} — Global Exchange{% endblock %}
 
@@ -125,7 +126,7 @@
             <div style="background: rgba(30, 41, 59, 0.5); border: 1px solid var(--border-color); border-radius: 0.75rem; padding: 1.25rem;">
                 <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 0.25rem;">Monto Entregado (Origen)</div>
                 <div style="font-size: 1.5rem; font-weight: 800; color: var(--text-main);">
-                    {{ transaction.monto_origen|floatformat:2 }} {{ transaction.moneda_origen.code }}
+                    {{ transaction.monto_origen|format_currency:transaction.moneda_origen }}
                 </div>
                 <div style="font-size: 0.8rem; color: var(--text-subtle); margin-top: 0.35rem;">
                     Moneda: {{ transaction.moneda_origen.name }}
@@ -135,7 +136,7 @@
             <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 0.75rem; padding: 1.25rem;">
                 <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 0.25rem;">Monto a Liquidar (Destino)</div>
                 <div style="font-size: 1.5rem; font-weight: 800; color: var(--success);">
-                    {{ transaction.monto_destino|floatformat:2 }} {{ transaction.moneda_destino.code }}
+                    {{ transaction.monto_destino|format_currency:transaction.moneda_destino }}
                 </div>
                 <div style="font-size: 0.8rem; color: var(--text-subtle); margin-top: 0.35rem;">
                     Moneda: {{ transaction.moneda_destino.name }}
@@ -155,7 +156,7 @@
                 <tr style="border-bottom: 1px solid var(--border-color);">
                     <td style="padding: 0.75rem 0; color: var(--text-muted);">Comisión de Segmento Aplicada:</td>
                     <td style="padding: 0.75rem 0; text-align: right; font-weight: 600; color: var(--warning);">
-                        {{ transaction.comision_segmento|floatformat:2 }} {{ transaction.target_currency.code }}
+                        {{ transaction.comision_segmento|format_currency:transaction.target_currency }}
                     </td>
                 </tr>
                 <tr style="border-bottom: 1px solid var(--border-color);">
@@ -312,7 +313,7 @@
                     <div style="background: rgba(15, 23, 42, 0.5); padding: 0.75rem 1rem; border-radius: 0.625rem; border: 1px solid rgba(255, 255, 255, 0.05);">
                         <div style="font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Condición & Importe</div>
                         <div style="font-size: 1.05rem; font-weight: 800; color: var(--primary);">
-                            {{ transaction.monto_destino|format_currency:transaction.target_currency.code }}
+                            {{ transaction.monto_destino|format_currency:transaction.target_currency }}
                         </div>
                         <div style="font-size: 0.75rem; color: var(--text-subtle);">
                             Condición: {{ factura.get_condicion_venta_display|default:"Contado" }} (Exenta IVA)

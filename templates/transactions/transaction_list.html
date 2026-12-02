@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% load currency_filters %}
+{% load currency_filters %}
 
 {% block title %}Registro de Transacciones — Global Exchange{% endblock %}
 
@@ -134,10 +135,10 @@
                                     {{ tx.base_currency.code }}/{{ tx.target_currency.code }}
                                 </td>
                                 <td style="padding: 0.875rem 1rem;">
-                                    {{ tx.monto_origen|floatformat:2 }} {{ tx.moneda_origen.code }}
+                                    {{ tx.monto_origen|format_currency:tx.moneda_origen }}
                                 </td>
                                 <td style="padding: 0.875rem 1rem; font-weight: 700; color: var(--success);">
-                                    {{ tx.monto_destino|floatformat:2 }} {{ tx.moneda_destino.code }}
+                                    {{ tx.monto_destino|format_currency:tx.moneda_destino }}
                                 </td>
                                 <td style="padding: 0.875rem 1rem;">
                                     {{ tx.tasa_neta|format_rate:tx.target_currency.decimal_places }}

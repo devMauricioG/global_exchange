@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load currency_filters %}
 
 {% block title %}Ingreso de Billetes a Bóveda — Global Exchange{% endblock %}
 
@@ -49,7 +50,7 @@
                 <select name="denomination" required class="form-select" style="width: 100%; padding: 0.65rem; border-radius: 6px; background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-color);">
                     <option value="">-- Seleccione Denominación --</option>
                     {% for denom in denominations %}
-                    <option value="{{ denom.id }}">{{ denom.currency.code }} - {{ denom }} (Valor facial: {{ denom.value|floatformat:2 }})</option>
+                    <option value="{{ denom.id }}">{{ denom.currency.code }} - {{ denom }} (Valor facial: {{ denom.value|format_currency:denom.currency }})</option>
                     {% endfor %}
                 </select>
             </div>

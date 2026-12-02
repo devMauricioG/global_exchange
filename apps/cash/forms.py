@@ -2,7 +2,8 @@
 Formularios para la gestión de Cajas, Turnos y Arqueo Ciego de Efectivo (apps.cash.forms).
 
 Provee validaciones rigurosas y campos especializados para:
-- :class:`CashShiftOpenForm`: Apertura formal de turno presencial con declaración de fondo inicial por divisa.
+- :class:`CashShiftOpenForm`: Apertura formal de turno presencial con declaración de fondo inicial por divisa
+  y desglose de billetes, con validación de descuadre contra turno previo (SCRUM-139).
 - :class:`CashMovementForm`: Registro de movimientos manuales de caja (dotaciones, remesas y ajustes).
 - :class:`BlindReconciliationForm`: Arqueo ciego de cierre físico con ingreso de billetes sin sesgo contable.
 """
@@ -31,10 +32,11 @@ logger = logging.getLogger(__name__)
 
 class CashShiftOpenForm(forms.Form):
     """
-    Formulario para la apertura formal de una sesión o turno de caja (RF-22, RN05).
+    Formulario para la apertura formal de una sesión o turno de caja (RF-22, RN05, SCRUM-139).
 
-    Permite seleccionar una caja física disponible y registrar los importes del fondo inicial
-    en efectivo por cada una de las divisas activas en la sucursal.
+    Permite seleccionar una caja física disponible, registrar los importes del fondo inicial
+    en efectivo por cada divisa activa, ingresar desglose de billetes por denominación,
+    y visualizar/justificar descuadres respecto al turno previo.
     """
 
     cash_register = forms.ModelChoiceField(
@@ -56,6 +58,17 @@ class CashShiftOpenForm(forms.Form):
             'placeholder': 'Observaciones, número de precinto o detalles del fondo de cambio asignado...',
         }),
     )
+    adjustment_reason = forms.CharField(
+        required=False,
+        label="Justificación de Descuadre (SCRUM-139)",
+        widget=forms.Textarea(attrs={
+            'class': 'form-textarea',
+            'rows': 2,
+            'placeholder': 'Obligatorio si existe diferencia con el saldo final del turno previo...',
+        }),
+        help_text="Si el fondo inicial difiere del saldo final del turno anterior, "
+                  "registre aquí la justificación formal.",
+    )
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -68,6 +81,15 @@ class CashShiftOpenForm(forms.Form):
         # Generar dinámicamente campos de fondo inicial para cada moneda activa
         currencies = Currency.objects.filter(is_active=True).order_by('code')
         self.currency_fields: List[Dict[str, Any]] = []
+
+        # Pre-obtener denominaciones activas para desglose de billetes
+        from .inventory_models import CurrencyDenomination
+        denominations_by_currency: Dict[str, List] = {}
+        for denom in CurrencyDenomination.objects.filter(is_active=True).select_related('currency').order_by('currency__code', '-value'):
+            code = denom.currency.code
+            denominations_by_currency.setdefault(code, []).append(denom)
+
+        self.denomination_fields: List[Dict[str, Any]] = []
 
         for cur in currencies:
             field_name = f"initial_{cur.code}"
@@ -86,11 +108,40 @@ class CashShiftOpenForm(forms.Form):
                 }),
                 help_text=f"Monto físico en billetes/monedas con el que se inicia la gaveta en {cur.name}.",
             )
+
+            # Campos de desglose por denominación para esta divisa
+            cur_denoms = denominations_by_currency.get(cur.code, [])
+            denom_entries: List[Dict[str, Any]] = []
+            for denom in cur_denoms:
+                denom_field_name = f"denom_{cur.code}_{int(denom.value)}"
+                self.fields[denom_field_name] = forms.IntegerField(
+                    required=False,
+                    min_value=0,
+                    initial=0,
+                    label=f"{denom.value:,.0f}" if denom.value % 1 == 0 else f"{denom.value:,.2f}",
+                    widget=forms.NumberInput(attrs={
+                        'class': 'form-input denom-input',
+                        'placeholder': '0',
+                        'data-currency': cur.code,
+                        'data-value': str(denom.value),
+                    }),
+                )
+                denom_entries.append({
+                    'field_name': denom_field_name,
+                    'denomination': denom,
+                    'bound_field': self[denom_field_name],
+                })
+
             self.currency_fields.append({
                 'name': field_name,
                 'currency': cur,
                 'bound_field': self[field_name],
+                'denominations': denom_entries,
             })
+
+        # Información de descuadre pre-calculada (se rellena en la vista)
+        self.previous_balances: Dict[str, Dict[str, Any]] = {}
+        self.has_discrepancy: bool = False
 
     def clean_cash_register(self) -> CashRegister:
         register = self.cleaned_data.get('cash_register')
@@ -105,6 +156,7 @@ class CashShiftOpenForm(forms.Form):
     def clean(self) -> Dict[str, Any]:
         cleaned_data = super().clean()
         initial_balances: Dict[str, Any] = {}
+        denominations_breakdown: Dict[str, Dict[str, int]] = {}
 
         for key, val in cleaned_data.items():
             if key.startswith('initial_'):
@@ -114,16 +166,38 @@ class CashShiftOpenForm(forms.Form):
                     self.add_error(key, "El fondo inicial no puede ser negativo.")
                 initial_balances[cur_code] = amt
 
+            elif key.startswith('denom_'):
+                parts = key.split('_', 2)  # denom_CUR_VALUE
+                if len(parts) >= 3:
+                    cur_code = parts[1].upper()
+                    denom_value = parts[2]
+                    qty = val if val is not None else 0
+                    if qty > 0:
+                        denominations_breakdown.setdefault(cur_code, {})[denom_value] = qty
+
         cleaned_data['initial_balances'] = initial_balances
+        cleaned_data['denominations_breakdown'] = denominations_breakdown
+
+        # SCRUM-139: Validar que si hay descuadre, se proporcione justificación
+        if self.has_discrepancy and not cleaned_data.get('adjustment_reason', '').strip():
+            self.add_error(
+                'adjustment_reason',
+                "Se detectó un descuadre respecto al turno previo. "
+                "Debe proporcionar una justificación formal del descuadre."
+            )
+
         return cleaned_data
 
     def save(self, cashier: Any, keycloak_user_id: str = '') -> CashShift:
         """
-        Invoca la capa de servicios para formalizar la apertura atómica del turno.
+        Invoca la capa de servicios para formalizar la apertura atómica del turno,
+        incluyendo la creación de ajustes si hay descuadre (SCRUM-139).
         """
         cash_register = self.cleaned_data['cash_register']
         initial_balances = self.cleaned_data['initial_balances']
         opening_notes = self.cleaned_data.get('opening_notes', '')
+        denominations_breakdown = self.cleaned_data.get('denominations_breakdown', {})
+        adjustment_reason = self.cleaned_data.get('adjustment_reason', '')
 
         return CashService.open_shift(
             cash_register=cash_register,
@@ -131,6 +205,8 @@ class CashShiftOpenForm(forms.Form):
             initial_balances=initial_balances,
             keycloak_user_id=keycloak_user_id,
             opening_notes=opening_notes,
+            denominations_breakdown=denominations_breakdown if denominations_breakdown else None,
+            adjustment_reason=adjustment_reason,
         )
 
 
@@ -251,6 +327,12 @@ class BlindReconciliationForm(forms.Form):
     Tras la confirmación, el sistema contrasta matemáticamente el conteo físico contra el balance contable
     calculado a partir del fondo inicial y los movimientos inmutables registrados, determinando
     exactamente cualquier sobrante o faltante.
+
+    Conteo de billetes (SCRUM-140): para cada divisa con denominaciones activas
+    (:class:`~apps.cash.inventory_models.CurrencyDenomination`) se agrega un campo ``denom_<id>``
+    con la cantidad de piezas contadas; el total de la divisa se calcula a partir del desglose.
+    Las divisas sin denominaciones configuradas se declaran por total (``counted_<CODIGO>``),
+    que también se acepta como alternativa cuando no se envía desglose.
     """
 
     closing_notes = forms.CharField(
@@ -276,7 +358,10 @@ class BlindReconciliationForm(forms.Form):
             # Fallback a monedas activas
             currencies_seen = set(Currency.objects.filter(is_active=True).values_list('code', flat=True))
 
+        from .inventory_models import CurrencyDenomination
+
         self.reconciliation_currencies: List[Dict[str, Any]] = []
+        self._denomination_fields: Dict[str, List[str]] = {}
 
         for code in sorted(currencies_seen):
             cur = Currency.objects.filter(code=code).first()
@@ -284,8 +369,32 @@ class BlindReconciliationForm(forms.Form):
             decimals = cur.decimals if (cur and cur.decimals is not None) else 2
             field_name = f"counted_{code}"
 
+            denominations = list(
+                CurrencyDenomination.objects.filter(currency__code=code, is_active=True).order_by('-value')
+            ) if cur else []
+            denom_rows = []
+            for denom in denominations:
+                denom_field = f"denom_{denom.pk}"
+                self.fields[denom_field] = forms.IntegerField(
+                    required=False,
+                    min_value=0,
+                    label=f"{code} {denom.value:,.2f}",
+                    widget=forms.NumberInput(attrs={
+                        'class': 'form-input blind-input denom-input',
+                        'min': '0',
+                        'step': '1',
+                        'inputmode': 'numeric',
+                        'autocomplete': 'off',
+                        'placeholder': '0',
+                        'data-value': f"{denom.value}",
+                        'data-currency': code,
+                    }),
+                )
+                self._denomination_fields.setdefault(code, []).append(denom_field)
+                denom_rows.append({'denomination': denom, 'bound_field': self[denom_field]})
+
             self.fields[field_name] = forms.DecimalField(
-                required=True,
+                required=not denominations,
                 min_value=Decimal('0.00'),
                 max_digits=18,
                 decimal_places=decimals,
@@ -302,24 +411,50 @@ class BlindReconciliationForm(forms.Form):
                 'code': code,
                 'name': cur.name if cur else code,
                 'symbol': symbol,
+                'decimals': decimals,
                 'field_name': field_name,
                 'bound_field': self[field_name],
+                'denominations': denom_rows,
             })
+
+    def _uses_breakdown(self, code: str) -> bool:
+        """Indica si el POST incluye el desglose de billetes de la divisa."""
+        return any(
+            str(self.data.get(name, '')).strip() != '' for name in self._denomination_fields.get(code, [])
+        )
 
     def clean(self) -> Dict[str, Any]:
         cleaned_data = super().clean()
         if not self.shift.is_open:
             raise ValidationError("Este turno de caja ya se encuentra cerrado o arqueado.")
 
+        # Desglose de billetes declarado → totales por divisa
+        denomination_counts: Dict[int, int] = {}
+        for code, names in self._denomination_fields.items():
+            if not self._uses_breakdown(code):
+                continue
+            for name in names:
+                denomination_counts[int(name[len('denom_'):])] = int(cleaned_data.get(name) or 0)
+        breakdown_totals, breakdown = CashService.totalize_denomination_count(denomination_counts)
+
         counted_balances: Dict[str, Any] = {}
-        for key, val in cleaned_data.items():
-            if key.startswith('counted_'):
-                code = key.replace('counted_', '').upper()
-                if val is None or val < Decimal('0.00'):
-                    self.add_error(key, "El monto físico contado no puede ser negativo.")
-                counted_balances[code] = val if val is not None else Decimal('0.00')
+        for item in self.reconciliation_currencies:
+            code = item['code']
+            key = item['field_name']
+            if self._uses_breakdown(code):
+                counted_balances[code] = breakdown_totals.get(code, Decimal('0.00'))
+                continue
+            val = cleaned_data.get(key)
+            if val is None:
+                if key not in self.errors:
+                    self.add_error(key, f"Declare el conteo físico de {code} (billetes o total).")
+                continue
+            if val < Decimal('0.00'):
+                self.add_error(key, "El monto físico contado no puede ser negativo.")
+            counted_balances[code] = val
 
         cleaned_data['counted_balances'] = counted_balances
+        cleaned_data['denominations_breakdown'] = breakdown
         return cleaned_data
 
     def save(self, closed_by: Any) -> CashShift:
@@ -334,5 +469,6 @@ class BlindReconciliationForm(forms.Form):
             counted_balances=counted_balances,
             closed_by=closed_by,
             closing_notes=closing_notes,
+            closing_denominations=self.cleaned_data.get('denominations_breakdown') or None,
         )
 
