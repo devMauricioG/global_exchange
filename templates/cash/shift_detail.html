@@ -24,9 +24,9 @@
                     🔒 Cerrar con arqueo ciego
                 </a>
             {% else %}
-            <button onclick="window.print();" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 700;">
+            <a href="{% url 'cash:shift_receipt' shift.pk %}" target="_blank" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 700;">
                 🖨️ Imprimir Acta Oficial
-            </button>
+            </a>
             {% endif %}
         </div>
     </div>

@@ -389,7 +389,7 @@ class CashShiftCloseView(CashBaseMixin, View):
                         f"Revise el acta correspondiente."
                     )
 
-                # Resultado del arqueo en la ficha del turno
+                # Resultado del arqueo en la ficha del turno; desde ahí se imprime el acta (SCRUM-141)
                 return redirect('cash:shift_detail', pk=closed_shift.pk)
             except ValidationError as err:
                 messages.error(request, str(err))
@@ -434,15 +434,30 @@ class CashShiftDetailView(CashBaseMixin, DetailView):
         return context
 
 
-class CashShiftReceiptView(CashShiftDetailView):
+class CashShiftReceiptView(CashBaseMixin, View):
     """
-    Vista imprimible del acta de arqueo y comprobante de cierre de caja.
+    Acta de Arqueo y Cierre de Caja imprimible / exportable a PDF (SCRUM-141).
+
+    Documento independiente (sin la navegación del sistema) con saldo inicial, ingresos y
+    egresos por divisa, saldos declarados, ajustes registrados, desglose de billetes del
+    arqueo ciego y espacio de firmas de cajero y tesorería. Solo para turnos cerrados.
     """
 
-    def get_context_data(self, **kwargs: Any) -> Dict[str, Any]:
-        context = super().get_context_data(**kwargs)
-        context['is_printable_receipt'] = True
-        return context
+    template_name = 'cash/cash_shift_act.html'
+
+    def get(self, request: HttpRequest, pk: int, *args: Any, **kwargs: Any) -> HttpResponse:
+        shift = get_object_or_404(
+            CashShift.objects.select_related('cash_register', 'cashier', 'closed_by'), pk=pk
+        )
+        if not verify_shift_ownership(request.user, shift):
+            raise PermissionDenied("No tiene autorización para visualizar el acta de un turno asignado a otro cajero.")
+        if not shift.is_closed:
+            messages.warning(request, "El acta de cierre está disponible una vez cerrado el turno.")
+            return redirect('cash:shift_detail', pk=shift.pk)
+
+        context = CashService.get_shift_act_data(shift)
+        context['auto_print'] = request.GET.get('print') == '1'
+        return render(request, self.template_name, context)
 
 
 class CashShiftStatusView(CashBaseMixin, View):
