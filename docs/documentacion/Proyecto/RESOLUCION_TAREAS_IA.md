@@ -1194,3 +1194,33 @@ Este documento recopila de manera ordenada las tareas desarrolladas con asistenc
   * `docs/documentacion/Jira workflow/TAREAS.md`
   * `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`
   * `docs/chat_ia.md`
+
+---
+
+### 37. SCRUM-151: Módulo de reportes analíticos de transacciones y rentabilidad cambiaria
+
+* **Objetivo:** Implementar el motor de inteligencia financiera y reportes analíticos en `transactions/` para calcular el volumen operado, margen de spread obtenido y comisiones por segmento de cliente con filtros temporales, de moneda y sucursal/caja, más exportación CSV/PDF y endpoint JSON para el tablero (`SCRUM-152`).
+* **Aportes y Solución con IA:**
+  * **Servicio Analítico y Exportación (`transactions/analytics.py`, `transactions/services.py`):**
+    * Implementación de `TransactionAnalyticsService` con normalización multi-divisa a PYG mediante tasa media (`ExchangeRate`), cálculo de spread neto descontando la bonificación de `SegmentCommission`, agregación por segmento (`MIN`, `MAY`, `COR`, `VIP`), par de divisas, sucursal/caja (`CashRegister` o `Canal Online`), serie temporal diaria y evolución histórica de tasas.
+    * Generadores `export_csv()` (UTF-8 con BOM) y `TransactionReportPdfGenerator` (PDF-1.4 nativo con KPIs, tablas por segmento/par y detalle de operaciones).
+  * **Vistas, API JSON y Plantilla (`transactions/views.py`, `urls.py`, `templates/transactions/analytics_report.html`, `templates/base.html`, `templates/transactions/transaction_list.html`):**
+    * Controladores protegidos con RBAC (`admin`, `operator`): `TransactionAnalyticsReportView`, `TransactionAnalyticsExportCsvView`, `TransactionAnalyticsExportPdfView` y `TransactionAnalyticsApiView` (`/transactions/api/analytics/`).
+    * Enlace en el sidebar (`📊 Reportes Analíticos`) y acceso directo en el listado de transacciones.
+  * **Pruebas y Verificación:**
+    * 4 nuevas pruebas unitarias e integración en `transactions/tests/test_scrum_151_analytics.py`.
+    * Suite global completa: **770/770 tests OK** y build HTML de Sphinx con `transactions.analytics` exitoso.
+* **Archivos intervenidos:**
+  * `transactions/analytics.py`
+  * `transactions/services.py`
+  * `transactions/views.py`
+  * `transactions/urls.py`
+  * `templates/transactions/analytics_report.html`
+  * `templates/base.html`
+  * `templates/transactions/transaction_list.html`
+  * `transactions/tests/test_scrum_151_analytics.py`
+  * `docs/sphinx/source/transactions.rst`
+  * `docs/documentacion/SCRUM-151.md`
+  * `docs/documentacion/Jira workflow/TAREAS.md`
+  * `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`
+  * `docs/chat_ia.md`

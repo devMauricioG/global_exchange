@@ -12,6 +12,14 @@ transactions.admin module
    :show-inheritance:
    :undoc-members:
 
+transactions.analytics module
+-----------------------------
+
+.. automodule:: transactions.analytics
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 transactions.apps module
 ------------------------
 

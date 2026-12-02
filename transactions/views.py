@@ -22,8 +22,8 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.generic import DetailView, ListView, TemplateView
 from django.db.models import Q
 from django.utils.dateparse import parse_date
-from authentication.permissions import ActiveCustomerRequiredMixin, has_role
-from django.utils.dateparse import parse_date
+from django.utils import timezone
+from authentication.permissions import ActiveCustomerRequiredMixin, RoleRequiredMixin, has_role
 from customers.models import Cliente
 from payments.models import PaymentMethod, ReceivingMethod
 from rates.models import Currency
@@ -32,6 +32,7 @@ from rates.services import (
     RateCalculationService,
     get_active_customer,
 )
+from transactions.analytics import TransactionAnalyticsService
 from transactions.forms import TransactionOrderForm
 from transactions.models import Transaction
 from transactions.services import TransactionService
@@ -791,3 +792,72 @@ class TransactionCreateApiView(View):
         except Exception as exc:
             logger.exception("Error en API de transacción")
             return JsonResponse({'success': False, 'error': str(exc)}, status=500)
+
+
+# ==============================================================================
+# REPORTES ANALÍTICOS Y RENTABILIDAD CAMBIARIA (SCRUM-151)
+# ==============================================================================
+
+class TransactionAnalyticsReportView(RoleRequiredMixin, TemplateView):
+    """
+    Vista de reporte analítico de volumen operado, margen de spread y comisiones
+    por segmento con filtros temporales, de moneda y sucursal/caja (SCRUM-151).
+    """
+    allowed_roles = ('admin', 'operator')
+    template_name = 'transactions/analytics_report.html'
+
+    def get_context_data(self, **kwargs) -> Dict[str, Any]:
+        context = super().get_context_data(**kwargs)
+        report = TransactionAnalyticsService.get_analytics_report(self.request.GET)
+        context.update(report)
+        context['query_string'] = self.request.GET.urlencode()
+        return context
+
+
+class TransactionAnalyticsExportCsvView(RoleRequiredMixin, View):
+    """
+    Endpoint de descarga en formato CSV (UTF-8) del reporte analítico de rentabilidad (SCRUM-151).
+    """
+    allowed_roles = ('admin', 'operator')
+
+    def get(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
+        report = TransactionAnalyticsService.get_analytics_report(request.GET)
+        csv_content = TransactionAnalyticsService.export_csv(report)
+        filename = f"reporte_rentabilidad_{timezone.localdate().strftime('%Y%m%d')}.csv"
+        response = HttpResponse(csv_content, content_type='text/csv; charset=utf-8')
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
+
+
+class TransactionAnalyticsExportPdfView(RoleRequiredMixin, View):
+    """
+    Endpoint de descarga en formato PDF del reporte ejecutivo de rentabilidad (SCRUM-151).
+    """
+    allowed_roles = ('admin', 'operator')
+
+    def get(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
+        report = TransactionAnalyticsService.get_analytics_report(request.GET)
+        pdf_bytes = TransactionAnalyticsService.export_pdf(report)
+        filename = f"reporte_rentabilidad_{timezone.localdate().strftime('%Y%m%d')}.pdf"
+        response = HttpResponse(pdf_bytes, content_type='application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
+
+
+class TransactionAnalyticsApiView(View):
+    """
+    Endpoint JSON de inteligencia financiera con KPIs, desglose por segmento/par/sucursal
+    y series temporales diarias para consumo analítico y del tablero Chart.js (SCRUM-151 / SCRUM-152).
+    """
+
+    def get(self, request: HttpRequest, *args, **kwargs) -> JsonResponse:
+        if not request.user.is_authenticated:
+            return JsonResponse({'success': False, 'error': 'Usuario no autenticado.'}, status=401)
+        if not has_role(request.user, ('admin', 'operator')):
+            return JsonResponse(
+                {'success': False, 'error': 'No posee permisos para consultar reportes de rentabilidad.'},
+                status=403,
+            )
+
+        report = TransactionAnalyticsService.get_analytics_report(request.GET)
+        return JsonResponse(TransactionAnalyticsService.serialize_report_json(report))

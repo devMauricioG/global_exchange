@@ -1441,3 +1441,6 @@ class TransactionService:
             'retry_queue_entry': retry_queue_entry,
             'es_simulada': bool(getattr(factura_sifen, 'es_simulada', True)),
         }
+
+
+from .analytics import TransactionAnalyticsService  # noqa: E402, F401
