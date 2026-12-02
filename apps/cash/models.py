@@ -45,6 +45,10 @@ class ShiftStatus(models.TextChoices):
     DISCREPANCY = 'DISCREPANCY', 'Cerrado con Diferencias'
 
 
+#: Estados terminales de un turno: una vez alcanzados el turno queda bloqueado (SCRUM-140).
+CLOSED_SHIFT_STATUSES = frozenset({ShiftStatus.CLOSED, ShiftStatus.RECONCILED, ShiftStatus.DISCREPANCY})
+
+
 class MovementFlow(models.TextChoices):
     """Sentido del flujo de dinero en efectivo respecto a la caja."""
 
@@ -279,6 +283,15 @@ class CashShift(models.Model):
         verbose_name='Desglose Físico de Billetes',
         help_text='Detalle de conteo de piezas físicas por denominación y divisa.',
     )
+    closing_denominations_json = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name='Desglose de Billetes del Arqueo Ciego',
+        help_text=(
+            'Conteo físico de piezas declarado al cierre (SCRUM-140), por divisa: '
+            '[{"value": "100.00", "quantity": 12, "subtotal": "1200.00"}, ...].'
+        ),
+    )
     opening_notes = models.TextField(
         blank=True,
         verbose_name='Observaciones de Apertura',
@@ -308,6 +321,26 @@ class CashShift(models.Model):
     def is_open(self) -> bool:
         """Indica si el turno está actualmente abierto."""
         return self.status == ShiftStatus.OPEN
+
+    @property
+    def is_closed(self) -> bool:
+        """Indica si el turno alcanzó un estado terminal (cerrado, cuadrado o con diferencias)."""
+        return self.status in CLOSED_SHIFT_STATUSES
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        """
+        Persiste el turno impidiendo reabrir o modificar el estado de un turno ya cerrado (SCRUM-140).
+        """
+        if self.pk:
+            previous_status = (
+                CashShift.objects.filter(pk=self.pk).values_list('status', flat=True).first()
+            )
+            if previous_status in CLOSED_SHIFT_STATUSES and self.status != previous_status:
+                raise ValidationError(
+                    f'El turno {self.shift_number} está cerrado ({previous_status}) y no puede '
+                    f'cambiar de estado ni reabrirse.'
+                )
+        super().save(*args, **kwargs)
 
     def get_initial_balance(self, currency_code: str) -> Decimal:
         """
@@ -549,6 +582,14 @@ class CashMovement(models.Model):
         super().clean()
         if self.amount is not None and self.amount <= Decimal('0.0000'):
             raise ValidationError({'amount': 'El monto del movimiento debe ser estrictamente positivo.'})
+
+        # Bloqueo de turno (SCRUM-140): no se admiten movimientos nuevos fuera de un turno abierto
+        if self.pk is None and self.shift_id:
+            shift_status = CashShift.objects.filter(pk=self.shift_id).values_list('status', flat=True).first()
+            if shift_status != ShiftStatus.OPEN:
+                raise ValidationError(
+                    'No se pueden registrar movimientos de efectivo en un turno que no está abierto.'
+                )
 
         # Control de inmutabilidad estricta (RF-24)
         if self.pk is not None:

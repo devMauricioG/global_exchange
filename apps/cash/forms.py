@@ -327,6 +327,12 @@ class BlindReconciliationForm(forms.Form):
     Tras la confirmación, el sistema contrasta matemáticamente el conteo físico contra el balance contable
     calculado a partir del fondo inicial y los movimientos inmutables registrados, determinando
     exactamente cualquier sobrante o faltante.
+
+    Conteo de billetes (SCRUM-140): para cada divisa con denominaciones activas
+    (:class:`~apps.cash.inventory_models.CurrencyDenomination`) se agrega un campo ``denom_<id>``
+    con la cantidad de piezas contadas; el total de la divisa se calcula a partir del desglose.
+    Las divisas sin denominaciones configuradas se declaran por total (``counted_<CODIGO>``),
+    que también se acepta como alternativa cuando no se envía desglose.
     """
 
     closing_notes = forms.CharField(
@@ -352,7 +358,10 @@ class BlindReconciliationForm(forms.Form):
             # Fallback a monedas activas
             currencies_seen = set(Currency.objects.filter(is_active=True).values_list('code', flat=True))
 
+        from .inventory_models import CurrencyDenomination
+
         self.reconciliation_currencies: List[Dict[str, Any]] = []
+        self._denomination_fields: Dict[str, List[str]] = {}
 
         for code in sorted(currencies_seen):
             cur = Currency.objects.filter(code=code).first()
@@ -360,8 +369,32 @@ class BlindReconciliationForm(forms.Form):
             decimals = cur.decimals if (cur and cur.decimals is not None) else 2
             field_name = f"counted_{code}"
 
+            denominations = list(
+                CurrencyDenomination.objects.filter(currency__code=code, is_active=True).order_by('-value')
+            ) if cur else []
+            denom_rows = []
+            for denom in denominations:
+                denom_field = f"denom_{denom.pk}"
+                self.fields[denom_field] = forms.IntegerField(
+                    required=False,
+                    min_value=0,
+                    label=f"{code} {denom.value:,.2f}",
+                    widget=forms.NumberInput(attrs={
+                        'class': 'form-input blind-input denom-input',
+                        'min': '0',
+                        'step': '1',
+                        'inputmode': 'numeric',
+                        'autocomplete': 'off',
+                        'placeholder': '0',
+                        'data-value': f"{denom.value}",
+                        'data-currency': code,
+                    }),
+                )
+                self._denomination_fields.setdefault(code, []).append(denom_field)
+                denom_rows.append({'denomination': denom, 'bound_field': self[denom_field]})
+
             self.fields[field_name] = forms.DecimalField(
-                required=True,
+                required=not denominations,
                 min_value=Decimal('0.00'),
                 max_digits=18,
                 decimal_places=decimals,
@@ -378,24 +411,50 @@ class BlindReconciliationForm(forms.Form):
                 'code': code,
                 'name': cur.name if cur else code,
                 'symbol': symbol,
+                'decimals': decimals,
                 'field_name': field_name,
                 'bound_field': self[field_name],
+                'denominations': denom_rows,
             })
+
+    def _uses_breakdown(self, code: str) -> bool:
+        """Indica si el POST incluye el desglose de billetes de la divisa."""
+        return any(
+            str(self.data.get(name, '')).strip() != '' for name in self._denomination_fields.get(code, [])
+        )
 
     def clean(self) -> Dict[str, Any]:
         cleaned_data = super().clean()
         if not self.shift.is_open:
             raise ValidationError("Este turno de caja ya se encuentra cerrado o arqueado.")
 
+        # Desglose de billetes declarado → totales por divisa
+        denomination_counts: Dict[int, int] = {}
+        for code, names in self._denomination_fields.items():
+            if not self._uses_breakdown(code):
+                continue
+            for name in names:
+                denomination_counts[int(name[len('denom_'):])] = int(cleaned_data.get(name) or 0)
+        breakdown_totals, breakdown = CashService.totalize_denomination_count(denomination_counts)
+
         counted_balances: Dict[str, Any] = {}
-        for key, val in cleaned_data.items():
-            if key.startswith('counted_'):
-                code = key.replace('counted_', '').upper()
-                if val is None or val < Decimal('0.00'):
-                    self.add_error(key, "El monto físico contado no puede ser negativo.")
-                counted_balances[code] = val if val is not None else Decimal('0.00')
+        for item in self.reconciliation_currencies:
+            code = item['code']
+            key = item['field_name']
+            if self._uses_breakdown(code):
+                counted_balances[code] = breakdown_totals.get(code, Decimal('0.00'))
+                continue
+            val = cleaned_data.get(key)
+            if val is None:
+                if key not in self.errors:
+                    self.add_error(key, f"Declare el conteo físico de {code} (billetes o total).")
+                continue
+            if val < Decimal('0.00'):
+                self.add_error(key, "El monto físico contado no puede ser negativo.")
+            counted_balances[code] = val
 
         cleaned_data['counted_balances'] = counted_balances
+        cleaned_data['denominations_breakdown'] = breakdown
         return cleaned_data
 
     def save(self, closed_by: Any) -> CashShift:
@@ -410,5 +469,6 @@ class BlindReconciliationForm(forms.Form):
             counted_balances=counted_balances,
             closed_by=closed_by,
             closing_notes=closing_notes,
+            closing_denominations=self.cleaned_data.get('denominations_breakdown') or None,
         )
 

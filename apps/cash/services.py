@@ -436,17 +436,157 @@ class CashService:
         closed_by: Any,
         closing_notes: str = '',
         denominations_breakdown: Optional[Dict[str, Any]] = None,
+        closing_denominations: Optional[Dict[str, Any]] = None,
     ) -> CashShift:
         """
-        Cierra y concilia el turno de caja mediante arqueo físico (RF-23).
+        Cierra y concilia el turno de caja mediante arqueo físico (RF-23 / SCRUM-140).
+
+        ``closing_denominations`` es el desglose de billetes del arqueo ciego; se guarda en
+        ``closing_denominations_json`` sin pisar el desglose registrado en la apertura.
+
+        Bloquea la fila del turno (``select_for_update``) para que dos cierres simultáneos
+        no puedan conciliar el mismo turno; el segundo encuentra el turno ya cerrado y falla.
+        Al finalizar, la instancia recibida queda sincronizada con el estado persistido.
         """
-        shift.close_and_reconcile(
+        locked = CashShift.objects.select_for_update().get(pk=shift.pk)
+        if closing_denominations and locked.is_open:
+            locked.closing_denominations_json = closing_denominations
+        locked.close_and_reconcile(
             counted_balances=counted_balances,
             closed_by=closed_by,
             closing_notes=closing_notes,
             denominations_breakdown=denominations_breakdown,
         )
+        shift.refresh_from_db()
         return shift
+
+    # ==========================================================================
+    # SCRUM-140 — Desglose de billetes para el arqueo ciego
+    # ==========================================================================
+
+    @classmethod
+    def totalize_denomination_count(
+        cls,
+        denomination_counts: Dict[int, int],
+    ) -> tuple[Dict[str, Decimal], Dict[str, List[Dict[str, str]]]]:
+        """
+        Convierte un conteo ``{denominacion_id: cantidad}`` en totales y desglose por divisa.
+
+        :return: Tupla ``(totales, desglose)`` donde ``totales`` es ``{'USD': Decimal('1200')}`` y
+                 ``desglose`` es ``{'USD': [{'value': '100.00', 'quantity': 12, 'subtotal': '1200.00'}]}``,
+                 apto para ``CashShift.denominations_breakdown_json``.
+        """
+        from .inventory_models import CurrencyDenomination
+
+        totals: Dict[str, Decimal] = {}
+        breakdown: Dict[str, List[Dict[str, Any]]] = {}
+        ids = [pk for pk, qty in denomination_counts.items() if qty]
+        denominations = (
+            CurrencyDenomination.objects.filter(pk__in=ids)
+            .select_related('currency')
+            .order_by('currency__code', '-value')
+        )
+        for denom in denominations:
+            qty = int(denomination_counts[denom.pk])
+            if qty < 0:
+                raise ValidationError('Las cantidades de billetes no pueden ser negativas.')
+            subtotal = denom.value * qty
+            code = denom.currency.code
+            totals[code] = totals.get(code, Decimal('0')) + subtotal
+            breakdown.setdefault(code, []).append({
+                'value': f"{denom.value:.2f}",
+                'is_coin': denom.is_coin,
+                'quantity': qty,
+                'subtotal': f"{subtotal:.2f}",
+            })
+        return totals, breakdown
+
+    # ==========================================================================
+    # Resumen consolidado del turno (arqueo en vivo SCRUM-140 / acta SCRUM-141)
+    # ==========================================================================
+
+    @classmethod
+    def get_previous_shift(cls, shift: CashShift) -> Optional[CashShift]:
+        """Turno cerrado de la misma caja inmediatamente anterior a la apertura de ``shift``."""
+        return (
+            CashShift.objects
+            .filter(
+                cash_register=shift.cash_register,
+                status__in=[ShiftStatus.CLOSED, ShiftStatus.RECONCILED, ShiftStatus.DISCREPANCY],
+                closed_at__lte=shift.opened_at,
+            )
+            .exclude(pk=shift.pk)
+            .order_by('-closed_at', '-id')
+            .first()
+        )
+
+    @classmethod
+    def get_shift_act_data(cls, shift: CashShift) -> Dict[str, Any]:
+        """
+        Consolida el arqueo del turno: base de la pantalla de arqueo en vivo y del acta de cierre.
+
+        Incluye, por divisa, saldo inicial, ingresos, egresos, saldo teórico, saldo declarado
+        y diferencia (con el objeto ``Currency`` para formatear con su precisión), los ajustes
+        registrados (de apertura, de cierre y movimientos manuales de ajuste) y el desglose
+        de billetes declarado en el arqueo ciego.
+        """
+        summary = cls.get_shift_summary(shift)
+        codes = [c['currency'] for c in summary['currencies']]
+        currencies = {c.code: c for c in Currency.objects.filter(code__in=codes)}
+
+        lines = []
+        for c in summary['currencies']:
+            lines.append({
+                'currency': currencies.get(c['currency']),
+                'code': c['currency'],
+                'initial_balance': Decimal(c['initial_balance']),
+                'total_in': Decimal(c['total_in']),
+                'total_out': Decimal(c['total_out']),
+                'expected_balance': Decimal(c['expected_balance']),
+                'counted_balance': Decimal(c['counted_balance']),
+                'difference': Decimal(c['difference']),
+                'movements_count': c['movements_count'],
+            })
+
+        closing_differences = [
+            ln for ln in lines
+            if shift.is_closed and ln['code'] in shift.difference_balances_json and ln['difference'] != 0
+        ]
+        adjustment_movements = list(
+            shift.movements
+            .filter(movement_type__in=[MovementType.SURPLUS_ADJUSTMENT, MovementType.SHORTAGE_ADJUSTMENT])
+            .select_related('currency', 'cashier')
+            .order_by('created_at')
+        )
+        opening_adjustments = list(
+            AjusteCaja.objects.filter(shift=shift)
+            .select_related('currency', 'previous_shift', 'created_by')
+            .order_by('currency__code')
+        )
+
+        breakdown = []
+        for code, items in sorted((shift.closing_denominations_json or {}).items()):
+            if isinstance(items, list) and items:
+                breakdown.append({
+                    'code': code,
+                    'currency': currencies.get(code) or Currency.objects.filter(code=code).first(),
+                    'items': items,
+                })
+
+        return {
+            'shift': shift,
+            'lines': lines,
+            'previous_shift': cls.get_previous_shift(shift),
+            'opening_adjustments': opening_adjustments,
+            'closing_differences': closing_differences,
+            'adjustment_movements': adjustment_movements,
+            'has_adjustments': bool(opening_adjustments or closing_differences or adjustment_movements),
+            'denomination_breakdown': breakdown,
+            'movements': list(
+                shift.movements.select_related('currency', 'transaction').order_by('created_at', 'id')
+            ),
+            'generated_at': timezone.now(),
+        }
 
     @classmethod
     def get_shift_summary(cls, shift: CashShift) -> Dict[str, Any]:
