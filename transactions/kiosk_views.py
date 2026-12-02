@@ -27,10 +27,14 @@ from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.csrf import ensure_csrf_cookie
 
+from apps.cash.inventory_services import InventoryError
+from apps.cash.models import CashMovement, CashRegister, CashShift, ShiftStatus
+from apps.cash.services import CashError
 from customers.models import Cliente, CustomerUserAssignment
 from payments.models import EntidadFinanciera, PaymentMethod, ReceivingMethod
 from rates.models import Currency, ExchangeRate, OperationLimit
 from rates.services import OperationLimitValidationService, RateCalculationService
+from .services import TransactionService
 from .facturasegura_client import (
     FacturaSeguraClient,
     FacturaSeguraError,
@@ -771,6 +775,23 @@ class KioskHomeView(View):
         else:
             default_source, default_target = 'PYG', 'USD'
 
+        # Turnos de caja abiertos conectados al módulo Kiosco (SCRUM-137)
+        has_cash_registers = CashRegister.objects.filter(is_active=True).exists()
+        open_cash_shifts = list(
+            CashShift.objects.filter(status=ShiftStatus.OPEN)
+            .select_related('cash_register', 'cashier')
+            .order_by('-opened_at')
+        )
+        active_cash_shift = None
+        if open_cash_shifts:
+            try:
+                active_cash_shift = TransactionService.resolve_active_cash_shift(
+                    cashier=request.user,
+                    prefer_kiosk=True,
+                )
+            except CashError:
+                active_cash_shift = open_cash_shifts[0]
+
         context = {
             'rates_data': rates_data,
             'all_currencies': currencies_catalog,
@@ -781,6 +802,9 @@ class KioskHomeView(View):
             'default_timeout_seconds': 90,
             'warning_timeout_seconds': 20,
             'current_time': now,
+            'has_cash_registers': has_cash_registers,
+            'open_cash_shifts': open_cash_shifts,
+            'active_cash_shift': active_cash_shift,
         }
         return render(request, 'kiosk/kiosk_home.html', context)
 
@@ -1005,93 +1029,196 @@ class KioskTransactApiView(View):
         # Asegurar medios de pago / cobro para el cliente en el kiosco
         medio_pago, medio_acred = get_or_create_kiosk_methods(cliente)
 
-        # Manejo de hardware de efectivo KioskCashService y cuota FacturaSegura (SCRUM-122)
+        # Resolver turno de caja (CashShift / TurnoCaja) si está configurado o especificado (SCRUM-137)
         now = timezone.now()
-        totem = KioskCashService.get_or_create_default_totem()
+        shift_param = (
+            request.POST.get('shift_id')
+            or request.POST.get('register_id')
+            or request.POST.get('register_code')
+        )
         bills_data = request.POST.get('bills')
         is_test = (
             request.POST.get('is_test', '').lower() in ('1', 'true') or
             request.GET.get('is_test', '').lower() in ('1', 'true')
         )
 
+        # Parsear desglose de billetes si fue suministrado
+        bills_input: Any = None
+        bills_dict: Optional[Dict[str, int]] = None
+        if bills_data:
+            try:
+                bills_input = json.loads(bills_data)
+            except Exception:
+                bills_input = [int(Decimal(x.strip())) for x in bills_data.split(',') if x.strip()]
+            if isinstance(bills_input, dict):
+                bills_dict = {str(k): int(v) for k, v in bills_input.items() if int(v) > 0}
+            elif isinstance(bills_input, list):
+                bills_dict = {}
+                for b in bills_input:
+                    k = str(int(Decimal(str(b))))
+                    bills_dict[k] = bills_dict.get(k, 0) + 1
+
+        target_shift: Optional[CashShift] = None
+        if shift_param:
+            try:
+                target_shift = TransactionService.resolve_active_cash_shift(
+                    shift=shift_param,
+                    cashier=request.user,
+                    prefer_kiosk=True,
+                )
+            except CashError as err:
+                return JsonResponse({'success': False, 'error': str(err)}, status=400)
+        elif CashShift.objects.filter(status=ShiftStatus.OPEN).exists():
+            try:
+                target_shift = TransactionService.resolve_active_cash_shift(
+                    cashier=request.user,
+                    prefer_kiosk=True,
+                )
+            except CashError as err:
+                return JsonResponse({'success': False, 'error': str(err)}, status=400)
+        elif CashRegister.objects.filter(is_active=True).exists():
+            return JsonResponse({
+                'success': False,
+                'error': 'No hay ningún turno de caja abierto para procesar operaciones en efectivo. Abra un turno en el Módulo de Caja.',
+            }, status=400)
+
+        # Pre-validación de saldo y denominaciones en TurnoCaja antes de persistir nada (SCRUM-137)
+        if target_shift is not None:
+            try:
+                TransactionService.check_cash_shift_availability(
+                    shift=target_shift,
+                    currency_out=quotation['_target_curr'],
+                    amount_out=monto_destino,
+                    currency_in=quotation['_source_curr'],
+                    amount_in=monto_origen,
+                    denominations_in=bills_dict,
+                    cashier=request.user,
+                    prefer_kiosk=True,
+                )
+            except (CashError, InventoryError, ValidationError) as err:
+                return JsonResponse({'success': False, 'error': str(err)}, status=400)
+
+        totem = KioskCashService.get_or_create_default_totem()
         obs = 'Operación realizada y liquidada a través de terminal de autoservicio Kiosk.'
         if quotation.get('is_cross_rate'):
             obs = f"{obs} [Cotización Cruzada: {quotation.get('rate_route')}]"
 
         tx_user = _resolve_kiosk_transaction_user(request, cliente)
+        ref_pago = f"KIOSK-POS-{now.strftime('%Y%m%d%H%M%S')}"
+        cash_movements_count = 0
 
-        with db_transaction.atomic():
-            tx = Transaction(
-                cliente=cliente,
-                usuario=tx_user,
-                tipo_operacion=quotation['_tx_tipo_operacion'],
-                base_currency=quotation['_tx_base_currency'],
-                target_currency=quotation['_tx_target_currency'],
-                exchange_rate=quotation['_tx_exchange_rate'],
-                tasa_base=quotation['_tasa_base_dec'],
-                comision_segmento=quotation['_comision_dec'],
-                tasa_neta=quotation['_tasa_neta_dec'],
-                monto_origen=monto_origen,
-                monto_destino=monto_destino,
-                medio_pago_origen=medio_pago,
-                medio_acreditacion_destino=medio_acred,
-                estado=Transaction.Estado.COMPLETADA,
-                fecha_pago=now,
-                referencia_externa_pago=f"KIOSK-POS-{now.strftime('%Y%m%d%H%M%S')}",
-                pasarela_pago='KIOSK_EFECTIVO',
-                observaciones=obs,
-            )
-            tx.save()
+        try:
+            with db_transaction.atomic():
+                if target_shift is not None:
+                    tx = Transaction(
+                        cliente=cliente,
+                        usuario=tx_user,
+                        tipo_operacion=quotation['_tx_tipo_operacion'],
+                        base_currency=quotation['_tx_base_currency'],
+                        target_currency=quotation['_tx_target_currency'],
+                        exchange_rate=quotation['_tx_exchange_rate'],
+                        tasa_base=quotation['_tasa_base_dec'],
+                        comision_segmento=quotation['_comision_dec'],
+                        tasa_neta=quotation['_tasa_neta_dec'],
+                        monto_origen=monto_origen,
+                        monto_destino=monto_destino,
+                        medio_pago_origen=medio_pago,
+                        medio_acreditacion_destino=medio_acred,
+                        estado=Transaction.Estado.PENDIENTE,
+                        observaciones=obs,
+                    )
+                    tx.save()
 
-            # 1. Aceptación física de billetes (moneda entregada por el cliente)
-            accept_op = None
-            try:
-                if bills_data:
-                    try:
-                        bills_input = json.loads(bills_data)
-                    except Exception:
-                        bills_input = [int(Decimal(x.strip())) for x in bills_data.split(',') if x.strip()]
+                    shift_cashier = (
+                        request.user
+                        if (request.user.is_authenticated and target_shift.cashier_id == request.user.id)
+                        else target_shift.cashier
+                    )
+                    tx = TransactionService.process_cash_payment(
+                        transaction_obj=tx,
+                        shift=target_shift,
+                        cashier=shift_cashier,
+                        usuario_operador=tx_user or shift_cashier,
+                        fecha_pago=now,
+                        concepto=obs,
+                        denominations_in=bills_dict,
+                        is_cash_in=True,
+                        is_cash_out=True,
+                        emitir_factura=False,
+                        currency_in=quotation['_source_curr'],
+                        currency_out=quotation['_target_curr'],
+                        pasarela_pago='KIOSK_EFECTIVO',
+                        referencia_externa=ref_pago,
+                    )
+                    cash_movements_count = CashMovement.objects.filter(transaction=tx).count()
                 else:
-                    int_origen = int(monto_origen)
-                    allowed = DENOMINACIONES_PERMITIDAS.get(tx.moneda_origen.code, [])
-                    if int_origen in allowed:
-                        bills_input = {int_origen: 1}
-                    else:
-                        bills_input = None
+                    tx = Transaction(
+                        cliente=cliente,
+                        usuario=tx_user,
+                        tipo_operacion=quotation['_tx_tipo_operacion'],
+                        base_currency=quotation['_tx_base_currency'],
+                        target_currency=quotation['_tx_target_currency'],
+                        exchange_rate=quotation['_tx_exchange_rate'],
+                        tasa_base=quotation['_tasa_base_dec'],
+                        comision_segmento=quotation['_comision_dec'],
+                        tasa_neta=quotation['_tasa_neta_dec'],
+                        monto_origen=monto_origen,
+                        monto_destino=monto_destino,
+                        medio_pago_origen=medio_pago,
+                        medio_acreditacion_destino=medio_acred,
+                        estado=Transaction.Estado.COMPLETADA,
+                        fecha_pago=now,
+                        referencia_externa_pago=ref_pago,
+                        pasarela_pago='KIOSK_EFECTIVO',
+                        observaciones=obs,
+                    )
+                    tx.save()
 
-                if bills_input:
-                    accept_op = KioskCashService.accept_cash(
+                # 1. Aceptación física de billetes en tótem (si aplica)
+                accept_op = None
+                try:
+                    effective_bills = bills_input
+                    if effective_bills is None:
+                        int_origen = int(monto_origen)
+                        allowed = DENOMINACIONES_PERMITIDAS.get(tx.moneda_origen.code, [])
+                        if int_origen in allowed:
+                            effective_bills = {int_origen: 1}
+
+                    if effective_bills:
+                        accept_op = KioskCashService.accept_cash(
+                            totem=totem,
+                            currency=tx.moneda_origen,
+                            bills=effective_bills,
+                            transaction=tx,
+                        )
+                except Exception as e:
+                    logger.warning("Aceptación física de efectivo en Kiosco: %s", e)
+
+                # 2. Dispensación física de billetes en tótem (si aplica)
+                dispense_op = None
+                try:
+                    dispense_op = KioskCashService.dispense_cash(
                         totem=totem,
-                        currency=tx.moneda_origen,
-                        bills=bills_input,
+                        currency=tx.moneda_destino,
+                        target_amount=monto_destino,
                         transaction=tx,
                     )
-            except Exception as e:
-                logger.warning("Aceptación física de efectivo en Kiosco: %s", e)
+                except Exception as e:
+                    logger.warning("Dispensación física de divisas en Kiosco: %s", e)
 
-            # 2. Dispensación física de billetes (divisa entregada al cliente)
-            dispense_op = None
-            try:
-                dispense_op = KioskCashService.dispense_cash(
-                    totem=totem,
-                    currency=tx.moneda_destino,
-                    target_amount=monto_destino,
-                    transaction=tx,
-                )
-            except Exception as e:
-                logger.warning("Dispensación física de divisas en Kiosco: %s", e)
-
-            # 3. Emisión de Factura Electrónica e-Kuatia vía PAC FacturaSegura con protocolo de cuota
-            fs_client = FacturaSeguraClient()
-            try:
-                fs_data = fs_client.emitir_factura(tx, is_test=is_test)
-                invoice = KudeService.lookup_invoice(fs_data['cdc'])
-            except QuotaShieldExhaustedError as qerr:
-                logger.error("Cuota comercial agotada en FacturaSegura PAC: %s", qerr)
-                invoice = KudeService.get_or_create_invoice(tx)
-            except Exception as err:
-                logger.error("Falla en emisión PAC FacturaSegura: %s", err)
-                invoice = KudeService.get_or_create_invoice(tx)
+                # 3. Emisión de Factura Electrónica e-Kuatia vía PAC FacturaSegura con protocolo de cuota
+                fs_client = FacturaSeguraClient()
+                try:
+                    fs_data = fs_client.emitir_factura(tx, is_test=is_test)
+                    invoice = KudeService.lookup_invoice(fs_data['cdc'])
+                except QuotaShieldExhaustedError as qerr:
+                    logger.error("Cuota comercial agotada en FacturaSegura PAC: %s", qerr)
+                    invoice = KudeService.get_or_create_invoice(tx)
+                except Exception as err:
+                    logger.error("Falla en emisión PAC FacturaSegura: %s", err)
+                    invoice = KudeService.get_or_create_invoice(tx)
+        except (CashError, InventoryError, ValidationError) as err:
+            return JsonResponse({'success': False, 'error': str(err)}, status=400)
 
         data = {
             'success': True,
@@ -1110,6 +1237,10 @@ class KioskTransactApiView(View):
             'fecha': tx.created_at.strftime('%d/%m/%Y %H:%M:%S'),
             'usuario_id': tx.usuario_id,
             'usuario_username': tx.usuario.username if tx.usuario else None,
+            'cash_shift_id': target_shift.id if target_shift else None,
+            'cash_shift_number': target_shift.shift_number if target_shift else None,
+            'cash_register_code': target_shift.cash_register.register_code if target_shift else None,
+            'cash_movements_count': cash_movements_count,
             'cdc': invoice.cdc,
             'cdc_formatted': invoice.cdc_formatted,
             'numero_factura': invoice.numero_factura,

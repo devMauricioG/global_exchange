@@ -41,6 +41,7 @@ Este documento recopila de manera ordenada las tareas desarrolladas con asistenc
 | **SCRUM-138** | Vinculación y visualización compartida de transacciones entre Usuario y Cliente | Sprint 5 / Kiosk | Armando Machuca | Finalizado |
 | **SCRUM-145** | Restricción de efectivo en órdenes web y visibilidad clara de Kiosco para clientes | Sprint 5 / Kiosk | Armando Machuca | Finalizado |
 | **SCRUM-146** | Fix del botón eliminar cliente con confirmación y baja lógica segura | Sprint 5 / Clientes | Armando Machuca | Finalizado |
+| **SCRUM-137** | Servicio de validación de saldo en caja y asentamiento atómico de movimientos | Sprint 6 / Kiosko-Caja | Mauricio González | Finalizado |
 
 
 ---
@@ -1085,5 +1086,33 @@ Este documento recopila de manera ordenada las tareas desarrolladas con asistenc
   * `templates/customers/cliente_confirm_delete.html`
   * `customers/tests_scrum_146_safe_delete.py`
   * `docs/documentacion/SCRUM-146.md`
+  * `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`
+  * `docs/chat_ia.md`
+
+---
+
+### 34. SCRUM-137: Servicio de validación de saldo en caja y asentamiento atómico de movimientos
+
+* **Objetivo:** Extender `transactions/services.py` para consultar disponibilidad de saldo y denominaciones en el `TurnoCaja` antes de procesar el pago, generar atómicamente los `MovimientoCaja` de ingreso y egreso, y conectar el Kiosco con los turnos activos del Módulo de Caja.
+* **Aportes y Solución con IA:**
+  * **Pre-validación de Saldo y Denominaciones (`transactions/services.py`):**
+    * Métodos `resolve_active_cash_shift()` y `check_cash_shift_availability()` con validación de saldo en `CashShift` y composición óptima de billetes (`_compute_denomination_breakdown`) sobre `BanknoteInventory` y `denominations_breakdown_json`.
+    * Extensión de `process_cash_payment()` con bloqueo pesimista (`select_for_update`), soporte de divisas bidireccionales (`currency_in`/`currency_out`) y sincronización con `InventoryService.register_exchange_operation()`.
+  * **Concurrencia y Trazabilidad en Caja (`apps/cash/services.py`):**
+    * Bloqueo pesimista de turno en `CashService.register_movement()`, fallback de cajero para terminales de autoservicio y etiqueta de canal `[Kiosco]` + referencia en `concept`.
+  * **Integración Kiosco ↔ Caja (`transactions/kiosk_views.py`, `templates/kiosk/kiosk_home.html`, `templates/cash/*.html`):**
+    * Conexión de `/kiosk/` y `/kiosk/api/transact/` al `TurnoCaja` activo, rechazo preventivo ante cajas sin turno abierto o saldo/denominaciones insuficientes con rollback atómico, y enlace directo en el tablero y detalle de turno de `/cash/`.
+  * **Pruebas y VerificaciÃ³n:**
+    * 6 nuevas pruebas unitarias e integración en `transactions/tests/test_scrum_137_cash_kiosk_validation.py`.
+    * Suite global completa: **707/707 tests OK** sin regresiones.
+* **Archivos intervenidos:**
+  * `transactions/services.py`
+  * `apps/cash/services.py`
+  * `transactions/kiosk_views.py`
+  * `templates/kiosk/kiosk_home.html`
+  * `templates/cash/dashboard.html`
+  * `templates/cash/shift_detail.html`
+  * `transactions/tests/test_scrum_137_cash_kiosk_validation.py`
+  * `docs/documentacion/SCRUM-137.md`
   * `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`
   * `docs/chat_ia.md`

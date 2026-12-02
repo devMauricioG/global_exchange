@@ -205,7 +205,12 @@
                             <td style="padding: 0.5rem; color: var(--text-subtle);">#{{ m.id }}</td>
                             <td style="padding: 0.5rem; color: var(--text-muted);">{{ m.created_at|date:"H:i:s" }}</td>
                             <td style="padding: 0.5rem; font-weight: 600;">{{ m.get_movement_type_display }}</td>
-                            <td style="padding: 0.5rem; color: var(--text-muted);">{{ m.concept }}</td>
+                            <td style="padding: 0.5rem; color: var(--text-muted);">
+                                {{ m.concept }}
+                                {% if m.transaction %}
+                                &bull; <a href="{% url 'transactions:detail' m.transaction.pk %}" style="color: var(--primary); font-weight: 700; text-decoration: none;">{{ m.transaction.codigo_referencia }}</a>
+                                {% endif %}
+                            </td>
                             <td style="padding: 0.5rem; text-align: center;">
                                 {% if m.flow == 'IN' %}
                                 <span style="color: var(--success); font-weight: 700;">▲ IN</span>

@@ -733,6 +733,27 @@
         </div>
 
         <div class="timer-widget">
+            {% if active_cash_shift %}
+            <div style="display: flex; align-items: center; gap: 0.45rem; background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.4); color: #6ee7b7; padding: 0.35rem 0.7rem; border-radius: 0.5rem; font-size: 0.78rem; font-weight: 700;" title="Turno de caja conectado para liquidación en efectivo">
+                <span>💵 Caja:</span>
+                {% if open_cash_shifts|length > 1 %}
+                <select id="kioskShiftSelect" style="background: transparent; color: #ffffff; border: none; font-weight: 700; font-size: 0.78rem; outline: none; cursor: pointer;">
+                    {% for s in open_cash_shifts %}
+                    <option value="{{ s.id }}" style="background: #111827; color: #f8fafc;" {% if s.id == active_cash_shift.id %}selected{% endif %}>
+                        {{ s.cash_register.register_code }} ({{ s.shift_number }})
+                    </option>
+                    {% endfor %}
+                </select>
+                {% else %}
+                <span>{{ active_cash_shift.cash_register.register_code }} ({{ active_cash_shift.shift_number }})</span>
+                <input type="hidden" id="kioskShiftSelect" value="{{ active_cash_shift.id }}">
+                {% endif %}
+            </div>
+            {% elif has_cash_registers %}
+            <div style="display: flex; align-items: center; gap: 0.4rem; background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.45); color: #fcd34d; padding: 0.35rem 0.7rem; border-radius: 0.5rem; font-size: 0.78rem; font-weight: 700;">
+                <span>⚠️ Sin turno de caja abierto</span>
+            </div>
+            {% endif %}
             <div class="timer-display">
                 <span>⏱️</span>
                 <span id="timerText">90s</span>
@@ -1469,6 +1490,10 @@
             formData.append('amount_mode', amountMode);
             formData.append('customer_id', validatedCustomer.id);
             formData.append('customer_ruc', validatedCustomer.documento_ruc);
+            const shiftSelect = document.getElementById('kioskShiftSelect');
+            if (shiftSelect && shiftSelect.value) {
+                formData.append('shift_id', shiftSelect.value);
+            }
 
             fetch("{% url 'kiosk:api_transact' %}", {
                 method: 'POST',

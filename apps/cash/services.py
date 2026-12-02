@@ -291,7 +291,7 @@ class CashService:
         currency: Currency,
         amount: Any,
         concept: str,
-        cashier: Any,
+        cashier: Any = None,
         flow: Optional[str] = None,
         transaction: Optional[Any] = None,
         receipt_number: str = '',
@@ -301,10 +301,21 @@ class CashService:
         """
         Registra un movimiento inmutable de efectivo en la caja (RF-24).
 
-        Valida el estado del turno, el sentido del flujo y la disponibilidad de fondos.
+        Valida el estado del turno (bloqueando la fila con ``select_for_update``),
+        el sentido del flujo y la disponibilidad de fondos antes de impactar el saldo.
         """
-        if not shift.is_open:
-            raise CashShiftError(f"No es posible registrar movimientos en un turno cerrado ({shift.shift_number}).")
+        # Bloqueo pesimista del turno para evitar condiciones de carrera entre cajas/kioscos
+        locked_shift = CashShift.objects.select_for_update().get(pk=shift.pk)
+        if not locked_shift.is_open:
+            raise CashShiftError(
+                f"No es posible registrar movimientos en un turno cerrado ({locked_shift.shift_number})."
+            )
+
+        effective_cashier = cashier or locked_shift.cashier
+        if not effective_cashier:
+            raise CashShiftError(
+                f"No se pudo determinar un cajero responsable para el turno {locked_shift.shift_number}."
+            )
 
         amt = Decimal(str(amount))
         if amt <= Decimal('0.0000'):
@@ -322,7 +333,7 @@ class CashService:
             else:
                 flow = MovementFlow.OUT
 
-        current_balance = shift.calculate_current_balance(currency.code)
+        current_balance = locked_shift.calculate_current_balance(currency.code)
 
         # Si es un egreso, validar que la caja cuente con saldo físico suficiente
         if flow == MovementFlow.OUT:
@@ -336,7 +347,7 @@ class CashService:
             resulting_balance = current_balance + amt
 
         movement = CashMovement.objects.create(
-            shift=shift,
+            shift=locked_shift,
             movement_type=movement_type,
             flow=flow,
             currency=currency,
@@ -347,13 +358,13 @@ class CashService:
             concept=concept,
             receipt_number=receipt_number,
             denominations_json=denominations or {},
-            cashier=cashier,
-            keycloak_user_id=keycloak_user_id or shift.keycloak_user_id,
+            cashier=effective_cashier,
+            keycloak_user_id=keycloak_user_id or locked_shift.keycloak_user_id,
         )
 
         logger.info(
             "Movimiento de efectivo registrado en turno %s: [%s] %s %s - Saldo: %s",
-            shift.shift_number,
+            locked_shift.shift_number,
             flow,
             currency.code,
             amt,
@@ -367,29 +378,39 @@ class CashService:
         cls,
         shift: CashShift,
         transaction: Any,
-        cashier: Any,
+        cashier: Any = None,
         keycloak_user_id: str = '',
         is_cash_in: Optional[bool] = None,
         is_cash_out: Optional[bool] = None,
         denominations_in: Optional[Dict[str, Any]] = None,
         denominations_out: Optional[Dict[str, Any]] = None,
+        currency_in: Optional[Currency] = None,
+        currency_out: Optional[Currency] = None,
     ) -> List[CashMovement]:
         """
         Registra los movimientos de efectivo derivados de una transacción cambiaria (compra o venta).
+
+        Permite especificar explícitamente ``currency_in`` y ``currency_out`` para operaciones
+        bidireccionales y multidivisa (incluyendo kiosco y cotizaciones cruzadas), conservando
+        retrocompatibilidad con los atributos de transacción existentes.
         """
         movements: List[CashMovement] = []
+        effective_cashier = cashier or getattr(transaction, 'usuario', None) or shift.cashier
 
         medio_pago = getattr(transaction, 'medio_pago_origen', None) or getattr(transaction, 'payment_method', None)
-        moneda_origen = getattr(transaction, 'base_currency', None) or getattr(transaction, 'moneda_origen', None)
+        moneda_origen = currency_in or getattr(transaction, 'base_currency', None) or getattr(transaction, 'moneda_origen', None)
 
         medio_rec = getattr(transaction, 'medio_acreditacion_destino', None) or getattr(transaction, 'receiving_method', None)
-        moneda_destino = getattr(transaction, 'target_currency', None) or getattr(transaction, 'moneda_destino', None)
+        moneda_destino = currency_out or getattr(transaction, 'target_currency', None) or getattr(transaction, 'moneda_destino', None)
 
         tipo_pago = getattr(medio_pago, 'tipo_medio', None) or getattr(medio_pago, 'tipo_instrumento', None)
         tipo_rec = getattr(medio_rec, 'tipo_medio', None) or getattr(medio_rec, 'tipo_instrumento', None)
 
         should_in = is_cash_in if is_cash_in is not None else (tipo_pago == 'EFECTIVO' or medio_pago is None)
         should_out = is_cash_out if is_cash_out is not None else (tipo_rec == 'EFECTIVO' or medio_rec is None)
+
+        tx_ref = getattr(transaction, 'codigo_referencia', '') or f"#{transaction.id}"
+        channel_tag = " [Kiosco]" if getattr(transaction, 'pasarela_pago', '') == 'KIOSK_EFECTIVO' else ""
 
         # Cobro recibido del cliente (IN)
         if should_in and moneda_origen:
@@ -398,8 +419,8 @@ class CashService:
                 movement_type=MovementType.TRANSACTION_IN,
                 currency=moneda_origen,
                 amount=transaction.monto_origen,
-                concept=f"Cobro por Transacción Cambiaria #{transaction.id} ({transaction.tipo_operacion})",
-                cashier=cashier,
+                concept=f"Cobro por Transacción Cambiaria {tx_ref} (#{transaction.id} - {transaction.tipo_operacion}){channel_tag}",
+                cashier=effective_cashier,
                 flow=MovementFlow.IN,
                 transaction=transaction,
                 receipt_number=f"REC-TX-{transaction.id}-IN",
@@ -415,8 +436,8 @@ class CashService:
                 movement_type=MovementType.TRANSACTION_OUT,
                 currency=moneda_destino,
                 amount=transaction.monto_destino,
-                concept=f"Entrega por Transacción Cambiaria #{transaction.id} ({transaction.tipo_operacion})",
-                cashier=cashier,
+                concept=f"Entrega por Transacción Cambiaria {tx_ref} (#{transaction.id} - {transaction.tipo_operacion}){channel_tag}",
+                cashier=effective_cashier,
                 flow=MovementFlow.OUT,
                 transaction=transaction,
                 receipt_number=f"REC-TX-{transaction.id}-OUT",
