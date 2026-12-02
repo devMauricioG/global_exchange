@@ -5,6 +5,8 @@ Rutas URL para el módulo de Facturación Electrónica SIFEN (apps.invoicing - S
 from django.urls import path
 
 from .views import (
+    ContingencyQueueDashboardView,
+    ContingencySyncAllView,
     FacturaConsultaApiView,
     FacturaElectronicaDetailView,
     FacturaElectronicaPdfDownloadView,
@@ -22,6 +24,9 @@ urlpatterns = [
     path('facturas/<int:pk>/xml/', FacturaElectronicaXmlDownloadView.as_view(), name='xml'),
     # Sincronización AJAX de estado SIFEN
     path('facturas/<int:pk>/sync-sifen/', FacturaElectronicaSifenSyncAjaxView.as_view(), name='sync_sifen'),
+    # Tablero y sincronización de contingencia tributaria (SCRUM-143)
+    path('contingencia/', ContingencyQueueDashboardView.as_view(), name='contingency_dashboard'),
+    path('contingencia/sync-all/', ContingencySyncAllView.as_view(), name='contingency_sync_all'),
     # Endpoint REST API de consulta pública por CDC / identificador
     path('api/consulta/<str:identifier>/', FacturaConsultaApiView.as_view(), name='consulta_api'),
     path('api/consulta/', FacturaConsultaApiView.as_view(), name='consulta_api_query'),

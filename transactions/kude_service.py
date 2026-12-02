@@ -306,6 +306,11 @@ class KudeService:
             fecha_emision = factura_sifen.fecha_emision or transaction.fecha_pago or transaction.created_at or timezone.now()
             xml_firmado = factura_sifen.xml_firmado or ''
             qr_data = factura_sifen.qr_data or ''
+            estado_inicial = (
+                ElectronicInvoice.EstadoSifen.CONTINGENCIA
+                if factura_sifen.estado_sifen == 'CONTINGENCIA'
+                else ElectronicInvoice.EstadoSifen.APROBADO
+            )
         else:
             numero_factura = f"{EMISOR_ESTABLECIMIENTO}-{EMISOR_PUNTO_EXPEDICION}-{str(seq).zfill(7)}"[:20]
             timbrado = EMISOR_TIMBRADO[:8]
@@ -322,6 +327,7 @@ class KudeService:
             protocolo = f"SIFEN-AUT-{timezone.now().strftime('%Y%m%d')}-{str(seq).zfill(6)}"[:50]
             xml_firmado = ''
             qr_data = ''
+            estado_inicial = ElectronicInvoice.EstadoSifen.APROBADO
 
         for attempt in range(2):
             try:
@@ -349,7 +355,7 @@ class KudeService:
                         timbrado=timbrado,
                         numero_factura=numero_factura,
                         fecha_emision=fecha_emision,
-                        estado=ElectronicInvoice.EstadoSifen.APROBADO,
+                        estado=estado_inicial,
                         protocolo_autorizacion=protocolo,
                     )
                     invoice.xml_firmado = xml_firmado or generate_sifen_xml(invoice)

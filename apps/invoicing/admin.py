@@ -8,10 +8,11 @@ Registra el modelo FacturaElectronica con vista de auditoría completa:
 - Campos de solo lectura para integridad del registro tributario.
 """
 
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.utils.html import format_html
 
-from apps.invoicing.models import FacturaElectronica
+from apps.invoicing.models import FacturaElectronica, InvoiceRetryQueue
+from apps.invoicing.services import InvoiceContingencyService
 
 
 @admin.register(FacturaElectronica)
@@ -174,6 +175,7 @@ class FacturaElectronicaAdmin(admin.ModelAdmin):
             FacturaElectronica.EstadoSifen.SOL_APROBACION: '#ffc107',    # Amarillo
             FacturaElectronica.EstadoSifen.VERIFICAR_DATOS: '#e83e8c',   # Rosa
             FacturaElectronica.EstadoSifen.ERROR_SIFEN: '#721c24',       # Rojo oscuro
+            FacturaElectronica.EstadoSifen.CONTINGENCIA: '#d97706',      # Ámbar contingencia
         }
         color = COLOR_MAP.get(obj.estado_sifen, '#6c757d')
         label = obj.get_estado_sifen_display()
@@ -182,5 +184,51 @@ class FacturaElectronicaAdmin(admin.ModelAdmin):
             'border-radius:4px;font-size:0.85em;font-weight:600;">{}</span>',
             color,
             label,
+        )
+
+
+@admin.register(InvoiceRetryQueue)
+class InvoiceRetryQueueAdmin(admin.ModelAdmin):
+    """Administración y reintento manual de la cola de contingencia SIFEN (SCRUM-143)."""
+
+    list_display = (
+        'id',
+        'factura',
+        'transaction',
+        'status',
+        'attempts',
+        'max_attempts',
+        'next_retry_at',
+        'resolved_at',
+    )
+    list_filter = ('status',)
+    search_fields = ('factura__numero_factura', 'factura__cdc', 'transaction__codigo_referencia')
+    readonly_fields = (
+        'factura',
+        'transaction',
+        'attempts',
+        'last_attempt_at',
+        'last_error',
+        'payload_snapshot',
+        'resolved_at',
+        'created_at',
+        'updated_at',
+    )
+    actions = ['reintentar_sincronizacion_sifen']
+
+    @admin.action(description='Reintentar sincronización SIFEN en facturas seleccionadas')
+    def reintentar_sincronizacion_sifen(self, request, queryset):
+        ok_count = 0
+        fail_count = 0
+        for entry in queryset.select_related('factura'):
+            ok, _ = InvoiceContingencyService.sync_contingency_invoice(entry.factura)
+            if ok:
+                ok_count += 1
+            else:
+                fail_count += 1
+        self.message_user(
+            request,
+            f"Reintento finalizado: {ok_count} sincronizada(s), {fail_count} fallida(s).",
+            level=messages.SUCCESS if ok_count else messages.WARNING,
         )
 

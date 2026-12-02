@@ -445,6 +445,7 @@ class ElectronicInvoice(models.Model):
         APROBADO = 'APROBADO', 'Aprobado / Autorizado'
         RECHAZADO = 'RECHAZADO', 'Rechazado'
         CANCELADO = 'CANCELADO', 'Cancelado / Anulado'
+        CONTINGENCIA = 'CONTINGENCIA', 'En Contingencia'
 
     transaction = models.OneToOneField(
         Transaction,

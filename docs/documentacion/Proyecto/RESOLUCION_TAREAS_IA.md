@@ -43,6 +43,7 @@ Este documento recopila de manera ordenada las tareas desarrolladas con asistenc
 | **SCRUM-146** | Fix del botón eliminar cliente con confirmación y baja lógica segura | Sprint 5 / Clientes | Armando Machuca | Finalizado |
 | **SCRUM-137** | Servicio de validación de saldo en caja y asentamiento atómico de movimientos | Sprint 6 / Kiosko-Caja | Mauricio González | Finalizado |
 | **SCRUM-142** | Fix del botón de confirmar en Kiosko, estabilización de MockInvoiceProvider y soporte FacturaSegura TEST | Sprint 6 / Kiosko-SIFEN | Mauricio González | Finalizado |
+| **SCRUM-143** | Protocolo de contingencia fiscal y encolado de reintentos para SIFEN | Sprint 6 / Invoicing-SIFEN | Mauricio González | Finalizado |
 
 
 ---
@@ -1148,6 +1149,48 @@ Este documento recopila de manera ordenada las tareas desarrolladas con asistenc
   * `.env.example`
   * `transactions/tests/test_scrum_142_kiosk_invoicing_fix.py`
   * `docs/documentacion/SCRUM-142.md`
+  * `docs/documentacion/Jira workflow/TAREAS.md`
+  * `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`
+  * `docs/chat_ia.md`
+
+---
+
+### 36. SCRUM-143: Protocolo de contingencia fiscal y encolado de reintentos para SIFEN
+
+* **Objetivo:** Implementar el flujo de contingencia tributaria en `apps/invoicing/` para que ante caídas o timeouts de la API real de FacturaSegura, las operaciones en efectivo se liquiden y asienten en caja sin bloqueo y la factura quede en estado `CONTINGENCIA` encolada para sincronización diferida.
+* **Aportes y Solución con IA:**
+  * **Modelo y Migraciones (`apps/invoicing/models.py`, `types.py`, `transactions/models.py`):**
+    * Estado `CONTINGENCIA` en `FacturaElectronica.EstadoSifen`, `ElectronicInvoice.EstadoSifen` y `EstadoSifenEnum`.
+    * Nuevo modelo `InvoiceRetryQueue` con estados (`PENDIENTE`, `PROCESANDO`, `SINCRONIZADA`, `AGOTADA`), `attempts`/`max_attempts`, backoff exponencial (`next_retry_at`), trazabilidad de errores y `payload_snapshot` (`iTipEmi='2'`).
+  * **Servicio de Contingencia y Cola (`apps/invoicing/services.py`, `transactions/services.py`, `transactions/kude_service.py`):**
+    * Implementación de `InvoiceContingencyService` (`register_contingency`, `sync_contingency_invoice`, `process_retry_queue`) con bloqueo pesimista `select_for_update()` y sincronización de `ElectronicInvoice`.
+    * Integración en `TransactionService.emit_invoice_for_transaction()` para activar `CONTINGENCIA` automáticamente si falla `FacturaSeguraProvider` / modo LIVE sin revertir el asentamiento de caja ni la transacción `COMPLETADA`.
+  * **Tablero Operativo, AJAX, Admin y CLI (`apps/invoicing/views.py`, `urls.py`, `admin.py`, `management/commands/sync_sifen_contingencies.py`, `templates/`):**
+    * Dashboard `/invoicing/contingencia/` (`ContingencyQueueDashboardView`) y procesamiento masivo (`ContingencySyncAllView`) protegidos por RBAC (`admin`, `operator`, `cajero`) y enlazados en `templates/base.html`.
+    * Comando Django `sync_sifen_contingencies`, soporte de reintento en `FacturaElectronicaSifenSyncAjaxView`, badge en `transaction_detail.html` y aviso en el modal de Kiosco (`kiosk_home.html`).
+  * **Pruebas y Verificación:**
+    * 4 nuevas pruebas unitarias e integración en `apps/invoicing/tests/test_scrum_143_contingency.py`.
+    * Suite global completa: **766/766 tests OK** sin regresiones.
+* **Archivos intervenidos:**
+  * `apps/invoicing/models.py`
+  * `apps/invoicing/types.py`
+  * `apps/invoicing/services.py`
+  * `apps/invoicing/views.py`
+  * `apps/invoicing/urls.py`
+  * `apps/invoicing/admin.py`
+  * `apps/invoicing/migrations/0002_alter_facturaelectronica_estado_sifen_and_more.py`
+  * `apps/invoicing/management/commands/sync_sifen_contingencies.py`
+  * `transactions/models.py`
+  * `transactions/migrations/0006_alter_electronicinvoice_estado.py`
+  * `transactions/services.py`
+  * `transactions/kude_service.py`
+  * `transactions/kiosk_views.py`
+  * `templates/invoicing/contingency_dashboard.html`
+  * `templates/transactions/transaction_detail.html`
+  * `templates/kiosk/kiosk_home.html`
+  * `templates/base.html`
+  * `apps/invoicing/tests/test_scrum_143_contingency.py`
+  * `docs/documentacion/SCRUM-143.md`
   * `docs/documentacion/Jira workflow/TAREAS.md`
   * `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`
   * `docs/chat_ia.md`

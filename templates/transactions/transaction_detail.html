@@ -251,6 +251,10 @@
                                     <span class="badge" style="background-color: #10b981; color: #fff; font-weight: 700; padding: 0.35rem 0.75rem; border-radius: 9999px;">
                                         ● Aprobado SIFEN
                                     </span>
+                                {% elif factura.estado_sifen == 'CONTINGENCIA' or factura.estado == 'CONTINGENCIA' %}
+                                    <span class="badge" style="background-color: #d97706; color: #fff; font-weight: 700; padding: 0.35rem 0.75rem; border-radius: 9999px;">
+                                        ● En Contingencia SIFEN (Encolada)
+                                    </span>
                                 {% elif factura.estado_sifen == 'CANCELADO' or factura.is_cancelado %}
                                     <span class="badge" style="background-color: #f97316; color: #fff; font-weight: 700; padding: 0.35rem 0.75rem; border-radius: 9999px;">
                                         ● Cancelado

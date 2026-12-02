@@ -12,10 +12,11 @@ Provee:
 import logging
 from typing import Any, Dict
 
+from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
@@ -25,9 +26,9 @@ from django.views.generic import DetailView
 from authentication.permissions import has_role
 from rates.services import get_active_customer
 
-from apps.invoicing.models import FacturaElectronica
+from apps.invoicing.models import FacturaElectronica, InvoiceRetryQueue
 from apps.invoicing.providers import get_invoice_provider
-from apps.invoicing.services import InvoiceService
+from apps.invoicing.services import InvoiceContingencyService, InvoiceService
 
 logger = logging.getLogger(__name__)
 
@@ -236,18 +237,30 @@ class FacturaElectronicaSifenSyncAjaxView(InvoicingAccessMixin, View):
         if not self.check_factura_permission(request, factura):
             return JsonResponse({'success': False, 'error': 'No autorizado.'}, status=403)
 
-        provider = get_invoice_provider()
-        try:
-            status_response = provider.get_estado_sifen(factura.cdc)
-            updated_factura = InvoiceService.update_estado(factura.cdc, status_response)
-        except Exception as e:
-            logger.error("Error sincronizando estado SIFEN para factura %s (CDC %s): %s", pk, factura.cdc, e)
-            return JsonResponse({
-                'success': False,
-                'error': f'Error al consultar SIFEN: {str(e)}',
-                'estado_actual': factura.estado_sifen,
-                'estado_actual_display': factura.get_estado_sifen_display(),
-            }, status=502)
+        if factura.estado_sifen == FacturaElectronica.EstadoSifen.CONTINGENCIA:
+            ok, msg = InvoiceContingencyService.sync_contingency_invoice(factura)
+            updated_factura = FacturaElectronica.objects.get(pk=factura.pk)
+            if not ok:
+                logger.warning("Reintento manual de contingencia fallido para factura %s: %s", pk, msg)
+                return JsonResponse({
+                    'success': False,
+                    'error': f'Contingencia aún pendiente al sincronizar con SIFEN: {msg}',
+                    'estado_actual': updated_factura.estado_sifen,
+                    'estado_actual_display': updated_factura.get_estado_sifen_display(),
+                }, status=502)
+        else:
+            provider = get_invoice_provider()
+            try:
+                status_response = provider.get_estado_sifen(factura.cdc)
+                updated_factura = InvoiceService.update_estado(factura.cdc, status_response)
+            except Exception as e:
+                logger.error("Error sincronizando estado SIFEN para factura %s (CDC %s): %s", pk, factura.cdc, e)
+                return JsonResponse({
+                    'success': False,
+                    'error': f'Error al consultar SIFEN: {str(e)}',
+                    'estado_actual': factura.estado_sifen,
+                    'estado_actual_display': factura.get_estado_sifen_display(),
+                }, status=502)
 
         COLOR_MAP = {
             FacturaElectronica.EstadoSifen.APROBADO: ('#10b981', '#064e3b'),       # Verde
@@ -258,6 +271,7 @@ class FacturaElectronicaSifenSyncAjaxView(InvoicingAccessMixin, View):
             FacturaElectronica.EstadoSifen.EMITIDO: ('#06b6d4', '#164e63'),        # Cian
             FacturaElectronica.EstadoSifen.ENVIADO_A_SIFEN: ('#3b82f6', '#1e3a8a'),# Azul
             FacturaElectronica.EstadoSifen.SOL_APROBACION: ('#f59e0b', '#78350f'), # Ámbar
+            FacturaElectronica.EstadoSifen.CONTINGENCIA: ('#d97706', '#78350f'),   # Ámbar oscuro
         }
         color, border_color = COLOR_MAP.get(
             updated_factura.estado_sifen,
@@ -361,3 +375,71 @@ class FacturaConsultaApiView(View):
             }
         }
         return JsonResponse(data)
+
+
+class StaffInvoicingMixin(LoginRequiredMixin):
+    """Restringe el tablero de contingencia fiscal a operadores, cajeros y administradores."""
+
+    def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        if not request.user.is_authenticated:
+            return self.handle_no_permission()
+        if not (
+            request.user.is_staff
+            or request.user.is_superuser
+            or has_role(request.user, 'admin,operator,cajero')
+        ):
+            raise PermissionDenied("Acceso restringido a personal operativo de facturación y caja.")
+        return super().dispatch(request, *args, **kwargs)
+
+
+class ContingencyQueueDashboardView(StaffInvoicingMixin, View):
+    """
+    Tablero de control para monitorear facturas en estado ``CONTINGENCIA``
+    y la cola persistente ``InvoiceRetryQueue`` (SCRUM-143).
+    """
+
+    def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        queue_entries = (
+            InvoiceRetryQueue.objects
+            .select_related('factura', 'transaction', 'transaction__cliente', 'transaction__target_currency')
+            .order_by('status', 'next_retry_at', '-created_at')[:100]
+        )
+        contingency_invoices = (
+            FacturaElectronica.objects
+            .filter(estado_sifen=FacturaElectronica.EstadoSifen.CONTINGENCIA)
+            .select_related('transaction', 'transaction__cliente')
+            .order_by('-fecha_emision')[:50]
+        )
+        summary = {
+            'pending_count': InvoiceRetryQueue.objects.filter(status=InvoiceRetryQueue.EstadoCola.PENDIENTE).count(),
+            'exhausted_count': InvoiceRetryQueue.objects.filter(status=InvoiceRetryQueue.EstadoCola.AGOTADA).count(),
+            'synced_count': InvoiceRetryQueue.objects.filter(status=InvoiceRetryQueue.EstadoCola.SINCRONIZADA).count(),
+            'contingency_total': FacturaElectronica.objects.filter(estado_sifen=FacturaElectronica.EstadoSifen.CONTINGENCIA).count(),
+        }
+        return render(
+            request,
+            'invoicing/contingency_dashboard.html',
+            {
+                'queue_entries': queue_entries,
+                'contingency_invoices': contingency_invoices,
+                'summary': summary,
+            },
+        )
+
+
+class ContingencySyncAllView(StaffInvoicingMixin, View):
+    """
+    Ejecuta manualmente el procesamiento de la cola de reintentos de contingencia SIFEN (SCRUM-143).
+    """
+
+    def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        stats = InvoiceContingencyService.process_retry_queue(force_due=True)
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest' or 'application/json' in request.headers.get('Accept', ''):
+            return JsonResponse({'success': True, 'stats': stats})
+
+        messages.success(
+            request,
+            f"Cola de contingencia procesada: {stats['succeeded']} sincronizada(s), "
+            f"{stats['failed']} pendiente(s)/fallida(s), {stats['exhausted']} agotada(s).",
+        )
+        return redirect('invoicing:contingency_dashboard')

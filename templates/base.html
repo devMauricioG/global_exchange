@@ -976,6 +976,7 @@
                     <li class="nav-section"><span class="nav-section-title">Caja</span></li>
                     {% if is_cajero or is_operator or user|has_any_role:"admin,operator,cajero" %}
                         <li><a href="{% url 'cash:dashboard' %}" class="nav-link {% if '/cash/' in request.path %}active{% endif %}">💵 Cajas</a></li>
+                        <li><a href="{% url 'invoicing:contingency_dashboard' %}" class="nav-link {% if '/invoicing/contingencia/' in request.path %}active{% endif %}">🧾 Contingencia SIFEN</a></li>
                     {% endif %}
 
                     <li class="nav-section"><span class="nav-section-title">Kiosko</span></li>

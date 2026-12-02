@@ -1002,9 +1002,12 @@
         <div class="kude-modal-card">
             <div style="font-size: 3rem; margin-bottom: 0.5rem;">🎉</div>
             <h2 style="font-size: 1.7rem; color: var(--success); margin-bottom: 0.5rem;">¡Operación Liquidada con Éxito!</h2>
-            <p style="color: var(--text-muted); font-size: 0.95rem; margin-bottom: 1rem;">
+            <p id="succSubtitle" style="color: var(--text-muted); font-size: 0.95rem; margin-bottom: 1rem;">
                 Su transacción y Factura Electrónica KuDE fueron autorizadas por SIFEN.
             </p>
+            <div id="succContingencyNotice" style="display: none; background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.45); color: #fcd34d; padding: 0.65rem 0.9rem; border-radius: 0.75rem; font-size: 0.85rem; margin-bottom: 1rem; text-align: left;">
+                ⚠️ <strong>Contingencia Fiscal SIFEN:</strong> La operación se liquidó y asentó en caja normalmente. El comprobante quedó emitido en estado <strong>CONTINGENCIA</strong> y encolado para sincronización automática posterior.
+            </div>
 
             <div style="background-color: var(--bg-card); padding: 1rem; border-radius: 1rem; text-align: left; margin-bottom: 1rem;">
                 <div style="font-size: 0.85rem; color: var(--text-muted);">Referencia: <strong id="succRefCode" style="color: #ffffff;">-</strong></div>
@@ -1518,6 +1521,17 @@
                 btn.innerText = "⚡ CONFIRMAR OPERACION";
 
                 if (data.success) {
+                    const contNotice = document.getElementById('succContingencyNotice');
+                    const subtitle = document.getElementById('succSubtitle');
+                    if (contNotice && subtitle) {
+                        if (data.en_contingencia) {
+                            contNotice.style.display = 'block';
+                            subtitle.innerText = 'Operación liquidada en efectivo y asentada en caja (Comprobante en Contingencia SIFEN).';
+                        } else {
+                            contNotice.style.display = 'none';
+                            subtitle.innerText = 'Su transacción y Factura Electrónica KuDE fueron autorizadas por SIFEN.';
+                        }
+                    }
                     document.getElementById('succRefCode').innerText = data.codigo_referencia;
                     document.getElementById('succPairInfo').innerText = `${data.monto_origen} ${data.moneda_origen} → ${data.monto_destino} ${data.moneda_destino}`;
                     document.getElementById('succFacturaNum').innerText = data.numero_factura;
