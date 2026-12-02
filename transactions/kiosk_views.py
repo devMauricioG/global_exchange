@@ -1047,16 +1047,19 @@ class KioskTransactApiView(View):
         bills_dict: Optional[Dict[str, int]] = None
         if bills_data:
             try:
-                bills_input = json.loads(bills_data)
+                try:
+                    bills_input = json.loads(bills_data)
+                except Exception:
+                    bills_input = [int(Decimal(x.strip())) for x in bills_data.split(',') if x.strip()]
+                if isinstance(bills_input, dict):
+                    bills_dict = {str(k): int(v) for k, v in bills_input.items() if int(v) > 0}
+                elif isinstance(bills_input, list):
+                    bills_dict = {}
+                    for b in bills_input:
+                        k = str(int(Decimal(str(b))))
+                        bills_dict[k] = bills_dict.get(k, 0) + 1
             except Exception:
-                bills_input = [int(Decimal(x.strip())) for x in bills_data.split(',') if x.strip()]
-            if isinstance(bills_input, dict):
-                bills_dict = {str(k): int(v) for k, v in bills_input.items() if int(v) > 0}
-            elif isinstance(bills_input, list):
-                bills_dict = {}
-                for b in bills_input:
-                    k = str(int(Decimal(str(b))))
-                    bills_dict[k] = bills_dict.get(k, 0) + 1
+                return JsonResponse({'success': False, 'error': 'Formato de desglose de billetes inválido.'}, status=400)
 
         target_shift: Optional[CashShift] = None
         if shift_param:
@@ -1206,19 +1209,19 @@ class KioskTransactApiView(View):
                 except Exception as e:
                     logger.warning("Dispensación física de divisas en Kiosco: %s", e)
 
-                # 3. Emisión de Factura Electrónica e-Kuatia vía PAC FacturaSegura con protocolo de cuota
-                fs_client = FacturaSeguraClient()
-                try:
-                    fs_data = fs_client.emitir_factura(tx, is_test=is_test)
-                    invoice = KudeService.lookup_invoice(fs_data['cdc'])
-                except QuotaShieldExhaustedError as qerr:
-                    logger.error("Cuota comercial agotada en FacturaSegura PAC: %s", qerr)
-                    invoice = KudeService.get_or_create_invoice(tx)
-                except Exception as err:
-                    logger.error("Falla en emisión PAC FacturaSegura: %s", err)
-                    invoice = KudeService.get_or_create_invoice(tx)
+                # 3. Emisión resiliente de Factura Electrónica (SIFEN / MockInvoiceProvider + KuDE) (SCRUM-142)
+                invoice_res = TransactionService.emit_invoice_for_transaction(tx, is_test=is_test)
+                invoice = invoice_res.get('electronic_invoice') or invoice_res.get('factura_sifen')
+                if invoice is None:
+                    raise ValidationError('No se pudo generar el comprobante electrónico de la operación.')
         except (CashError, InventoryError, ValidationError) as err:
             return JsonResponse({'success': False, 'error': str(err)}, status=400)
+        except Exception as err:
+            logger.exception("Error inesperado al confirmar operación en Kiosco: %s", err)
+            return JsonResponse({
+                'success': False,
+                'error': f'No se pudo completar la operación en Kiosco: {err}',
+            }, status=500)
 
         data = {
             'success': True,
@@ -1245,6 +1248,8 @@ class KioskTransactApiView(View):
             'cdc_formatted': invoice.cdc_formatted,
             'numero_factura': invoice.numero_factura,
             'timbrado': invoice.timbrado,
+            'es_simulada': invoice_res.get('es_simulada', True),
+            'invoice_fallback': invoice_res.get('used_fallback', False),
             'kude_view_url': reverse('transactions:kude', kwargs={'pk': tx.id}) + '?source=kiosk',
             'kude_pdf_url': reverse('transactions:kude_pdf', kwargs={'pk': tx.id}),
             'kude_xml_url': reverse('transactions:kude_xml', kwargs={'pk': tx.id}),

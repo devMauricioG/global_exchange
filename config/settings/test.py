@@ -54,6 +54,20 @@ OIDC_VERIFY_SSL = False
 
 # Facturación Electrónica Mock para suite de pruebas (0 consumo de cuota real)
 FACTURA_SEGURA_LIVE_ENABLED = False
+FACTURA_SEGURA_API_URL = 'https://apitest.facturasegura.com.py'
+FACTURA_SEGURA_PORTAL_URL = 'https://test.facturasegura.com.py'
+FACTURA_SEGURA_EMAIL = ''
+FACTURA_SEGURA_PASSWORD = ''
+FACTURA_SEGURA_TOKEN = ''
+FACTURA_SEGURA_EMISOR_RUC = '80012345'
+FACTURA_SEGURA_EMISOR_DV = '7'
+FACTURA_SEGURA_EMISOR_TIMBRADO = '12548963'
+FACTURA_SEGURA_EMISOR_EST = '001'
+FACTURA_SEGURA_EMISOR_PUN_EXP = '001'
+FACTURA_SEGURA_FE_DOC_MIN = 0
+FACTURA_SEGURA_FE_DOC_MAX = 0
+FACTURA_SEGURA_NC_DOC_MIN = 0
+FACTURA_SEGURA_NC_DOC_MAX = 0
 
 # SCRUM-125: la suite completa se ejecuta offline; cualquier intento de API falla.
 TEST_RUNNER = 'config.test_runner.OfflineDiscoverRunner'

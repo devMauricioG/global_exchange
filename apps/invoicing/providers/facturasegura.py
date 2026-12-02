@@ -215,14 +215,23 @@ class FacturaSeguraProvider(InvoiceProvider):
         return self.client.dwn_xml(cdc, ruc_emisor=ruc_emisor, is_test=is_test)
 
     def emitir_factura(self, transaction_or_data: Any, is_test: bool = False) -> InvoiceResponse:
-        """Construye el JSON_DE a partir de la transacción y ejecuta generar_de en el PAC."""
+        """
+        Construye el JSON_DE a partir de la transacción (con ``dEst``, ``dPunExp`` y
+        ``dNumDoc`` de 7 dígitos en el rango autorizado) y ejecuta ``calcular_de`` + ``generar_de`` en el PAC.
+        """
         if isinstance(transaction_or_data, dict):
             calculated = self.calcular_de(transaction_or_data, is_test=is_test)
             return self.generar_de(calculated, is_test=is_test)
 
-        from .mock import MockInvoiceProvider
-        mock_helper = MockInvoiceProvider()
-        return mock_helper.emitir_factura(transaction_or_data, is_test=is_test)
+        self._ensure_live_allowed()
+        from .mock import build_de_payload_from_transaction
+        de_data = build_de_payload_from_transaction(
+            transaction_or_data,
+            doc_type='1',
+            use_configured_range=True,
+        )
+        calculated = self.calcular_de(de_data, is_test=is_test)
+        return self.generar_de(calculated, is_test=is_test)
 
 
 __all__ = ['FacturaSeguraProvider', 'FacturaSeguraClient']

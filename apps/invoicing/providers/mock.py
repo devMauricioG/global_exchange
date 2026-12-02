@@ -51,7 +51,7 @@ def _generate_minimal_pdf(title: str, cdc: str, ruc: str, total: str, moneda: st
         "(Documento Tributario Electronico generado bajo entorno simulado MockInvoiceProvider) Tj",
         "ET",
     ]
-    stream_data = "\n".join(content_lines).encode("latin1")
+    stream_data = "\n".join(content_lines).encode("latin1", errors="replace")
     stream_len = len(stream_data)
 
     objects = []
@@ -193,6 +193,130 @@ def _generate_canonical_xml(
   </Signature>
 </rDE>"""
     return xml.strip()
+
+
+def build_de_payload_from_transaction(
+    tx: Any,
+    *,
+    doc_type: str = '1',
+    est: Optional[str] = None,
+    pun_exp: Optional[str] = None,
+    num_doc: Optional[Union[int, str]] = None,
+    use_configured_range: bool = False,
+) -> Dict[str, Any]:
+    """
+    Construye el diccionario ``DE`` estándar ESI v01 a partir de una instancia de ``Transaction``.
+
+    Garantiza que ``dNumDoc`` se envíe siempre como cadena de exactamente 7 dígitos
+    con ceros iniciales (ej. ``"0000228"``) y aplica de forma opcional los rangos
+    autorizados para FacturaSegura TEST (``001`` / ``003``).
+    """
+    cliente = getattr(tx, 'cliente', None)
+
+    ruc_cliente_full = str(getattr(cliente, 'documento_ruc', '') or '44444401-7').strip()
+    if '-' in ruc_cliente_full:
+        left_part, right_part = ruc_cliente_full.rsplit('-', 1)
+        left_digits = ''.join(ch for ch in left_part if ch.isdigit()) or '44444401'
+        if right_part.strip().isdigit() and len(right_part.strip()) <= 2:
+            ruc_rec = left_digits
+            dv_rec = right_part.strip()
+        else:
+            ruc_rec = left_digits
+            dv_rec = compute_mod11_dv(ruc_rec)
+    else:
+        ruc_rec = ''.join(ch for ch in ruc_cliente_full if ch.isdigit()) or '44444401'
+        dv_rec = compute_mod11_dv(ruc_rec)
+
+    target_curr = getattr(tx, 'target_currency', None)
+    moneda_cod = str(getattr(target_curr, 'code', 'PYG') or 'PYG').upper()
+    monto_total = str(getattr(tx, 'monto_destino', '0') or '0')
+
+    est_code = str(est or getattr(settings, 'FACTURA_SEGURA_EMISOR_EST', '001')).strip().zfill(3)[:3]
+    pun_code = str(pun_exp or getattr(settings, 'FACTURA_SEGURA_EMISOR_PUN_EXP', '001')).strip().zfill(3)[:3]
+
+    if num_doc is not None:
+        seq_num = str(num_doc).strip().zfill(7)[-7:]
+    elif use_configured_range:
+        doc_min = int(
+            getattr(settings, 'FACTURA_SEGURA_NC_DOC_MIN' if str(doc_type) == '5' else 'FACTURA_SEGURA_FE_DOC_MIN', 0)
+            or 0
+        )
+        doc_max = int(
+            getattr(settings, 'FACTURA_SEGURA_NC_DOC_MAX' if str(doc_type) == '5' else 'FACTURA_SEGURA_FE_DOC_MAX', 0)
+            or 0
+        )
+        if doc_min > 0 and doc_max >= doc_min:
+            from ..models import FacturaElectronica
+            prefix = f"{est_code}-{pun_code}-"
+            used_nums = set()
+            for num_str in FacturaElectronica.objects.filter(
+                numero_factura__startswith=prefix,
+                es_simulada=False,
+            ).values_list('numero_factura', flat=True):
+                tail = num_str[len(prefix):]
+                if tail.isdigit():
+                    used_nums.add(int(tail))
+            selected = next((n for n in range(doc_min, doc_max + 1) if n not in used_nums), None)
+            if selected is None:
+                raise InvoiceValidationError(
+                    f"Rango autorizado de numeración ({doc_min:07d}-{doc_max:07d}) agotado para {est_code}-{pun_code}."
+                )
+            seq_num = str(selected).zfill(7)
+        else:
+            tx_seq = getattr(tx, 'id', None) or 1
+            seq_num = str(tx_seq).zfill(7)[-7:]
+    else:
+        tx_seq = getattr(tx, 'id', None) or 1
+        seq_num = str(tx_seq).zfill(7)[-7:]
+
+    raw_ruc_em = str(getattr(settings, 'FACTURA_SEGURA_EMISOR_RUC', '80012345')).split('-')[0].strip()
+    emisor_dv = str(getattr(settings, 'FACTURA_SEGURA_EMISOR_DV', '7')).strip()[:1] or compute_mod11_dv(raw_ruc_em)
+    timbrado = str(getattr(settings, 'FACTURA_SEGURA_EMISOR_TIMBRADO', '12548963')).strip()
+    emisor_nombre = getattr(settings, 'FACTURA_SEGURA_EMISOR_RAZON_SOCIAL', 'GLOBAL EXCHANGE S.A.')
+    emisor_dir = getattr(settings, 'FACTURA_SEGURA_EMISOR_DIRECCION', 'Av. Mariscal Lopez 1234, Asuncion')
+    emisor_email = getattr(settings, 'FACTURA_SEGURA_EMISOR_EMAIL', 'facturacion@globalexchange.com.py')
+
+    return {
+        'iTipEmi': '1',
+        'iTiDE': str(doc_type),
+        'dNumTim': timbrado,
+        'dEst': est_code,
+        'dPunExp': pun_code,
+        'dNumDoc': seq_num,
+        'cMoneOpe': moneda_cod if moneda_cod in ('PYG', 'USD') else 'PYG',
+        'dTiCam': str(getattr(tx, 'tasa_neta', '1') or '1'),
+        'dRucEm': raw_ruc_em,
+        'dDVEmi': emisor_dv,
+        'dNomEmi': emisor_nombre,
+        'dDirEmi': emisor_dir,
+        'dEmailE': emisor_email,
+        'dRucRec': ruc_rec,
+        'dDVRec': dv_rec,
+        'dNomRec': getattr(cliente, 'nombre', 'Cliente Consumidor Final') or 'Cliente Consumidor Final',
+        'dEmailRec': getattr(cliente, 'correo', 'cliente@globalexchange.com.py') or 'cliente@globalexchange.com.py',
+        'iCondOpe': '1',
+        'gPaConEIni': [
+            {
+                'iTiPago': '1',
+                'dMonTiPag': monto_total,
+                'cMoneTiPag': moneda_cod if moneda_cod in ('PYG', 'USD') else 'PYG',
+                'dTiCamTiPag': '1',
+            }
+        ],
+        'gCamItem': [
+            {
+                'dCodInt': getattr(tx, 'codigo_referencia', f'TX-{seq_num}') or f'TX-{seq_num}',
+                'dDesProSer': f'Operacion cambiaria {getattr(tx, "tipo_operacion", "CAMBIO")}',
+                'cUniMed': '77',
+                'dCantProSer': '1',
+                'dPUniProSer': monto_total,
+                'dDescItem': '0',
+                'iAfecIVA': '3',  # Exenta para cambio de divisas según Art 100 Ley 6380
+                'dPropIVA': '0',
+                'dTasaIVA': '0',
+            }
+        ],
+    }
 
 
 class MockInvoiceProvider(InvoiceProvider):
@@ -442,67 +566,18 @@ class MockInvoiceProvider(InvoiceProvider):
     def emitir_factura(self, transaction_or_data: Any, is_test: bool = False) -> InvoiceResponse:
         """
         Emite una factura electrónica mapeando los campos desde una Transacción o diccionario.
+        Retorna inmediatamente el comprobante simulado sin realizar llamadas de red.
         """
         # Si es un diccionario, delegar directamente a generar_de
         if isinstance(transaction_or_data, dict):
             return self.generar_de(transaction_or_data, is_test=is_test)
 
-        # Mapeo desde modelo Transaction de Django
-        tx = transaction_or_data
-        cliente = getattr(tx, 'cliente', None)
-
-        ruc_cliente_full = getattr(cliente, 'documento_ruc', '44444401-7') or '44444401-7'
-        if '-' in ruc_cliente_full:
-            ruc_rec, dv_rec = ruc_cliente_full.split('-', 1)
-        else:
-            ruc_rec = ruc_cliente_full
-            dv_rec = compute_mod11_dv(ruc_rec)
-
-        moneda_cod = getattr(tx.target_currency, 'code', 'PYG')
-        monto_total = str(tx.monto_destino)
-        tasa_neta = str(tx.tasa_neta)
-        seq_num = str(tx.id).zfill(7)
-
-        de_data = {
-            'iTipEmi': '1',
-            'iTiDE': '1',
-            'dNumTim': getattr(settings, 'FACTURA_SEGURA_EMISOR_TIMBRADO', '12548963'),
-            'dEst': '001',
-            'dPunExp': '001',
-            'dNumDoc': seq_num,
-            'cMoneOpe': moneda_cod if moneda_cod in ('PYG', 'USD') else 'PYG',
-            'dTiCam': str(getattr(tx, 'tasa_neta', '1')),
-            'dRucEm': getattr(settings, 'FACTURA_SEGURA_EMISOR_RUC', '80012345'),
-            'dDVEmi': getattr(settings, 'FACTURA_SEGURA_EMISOR_DV', '7'),
-            'dNomEmi': 'GLOBAL EXCHANGE S.A.',
-            'dDirEmi': 'Av. Mariscal Lopez 1234, Asuncion',
-            'dRucRec': ruc_rec,
-            'dDVRec': dv_rec,
-            'dNomRec': getattr(cliente, 'nombre', 'Cliente Consumidor Final'),
-            'dEmailRec': getattr(cliente, 'correo', 'cliente@globalexchange.com.py'),
-            'iCondOpe': '1',
-            'gPaConEIni': [
-                {
-                    'iTiPago': '1',
-                    'dMonTiPag': monto_total,
-                    'cMoneTiPag': moneda_cod if moneda_cod in ('PYG', 'USD') else 'PYG',
-                    'dTiCamTiPag': '1',
-                }
-            ],
-            'gCamItem': [
-                {
-                    'dCodInt': getattr(tx, 'codigo_referencia', f'TX-{seq_num}'),
-                    'dDesProSer': f'Operacion cambiaria {getattr(tx, "tipo_operacion", "CAMBIO")}',
-                    'cUniMed': '77',
-                    'dCantProSer': '1',
-                    'dPUniProSer': monto_total,
-                    'dDescItem': '0',
-                    'iAfecIVA': '3',  # Exenta para cambio de divisas según Art 100 Ley 6380
-                    'dPropIVA': '0',
-                    'dTasaIVA': '0',
-                }
-            ],
-        }
-
+        # Mapeo seguro desde modelo Transaction de Django (o mock de test)
+        de_data = build_de_payload_from_transaction(
+            transaction_or_data,
+            est='001',
+            pun_exp='001',
+            use_configured_range=False,
+        )
         return self.generar_de(de_data, is_test=is_test)
 

@@ -281,18 +281,35 @@ class KudeService:
         """
         Obtiene o genera de forma idempotente la factura electrónica / KuDE para una transacción.
         """
+        from django.db import IntegrityError
+
         invoice = getattr(transaction, 'factura_electronica', None)
         if invoice:
             return invoice
 
-        with db_transaction.atomic():
-            # Volver a verificar dentro de la transacción atómica
-            existing = ElectronicInvoice.objects.filter(transaction=transaction).first()
-            if existing:
-                return existing
+        existing = ElectronicInvoice.objects.filter(transaction=transaction).first()
+        if existing:
+            return existing
 
-            seq = transaction.id
-            numero_factura = f"{EMISOR_ESTABLECIMIENTO}-{EMISOR_PUNTO_EXPEDICION}-{str(seq).zfill(7)}"
+        seq = getattr(transaction, 'id', None) or 1
+        factura_sifen = None
+        try:
+            from apps.invoicing.models import FacturaElectronica
+            factura_sifen = FacturaElectronica.objects.filter(transaction=transaction).first()
+        except Exception:
+            factura_sifen = getattr(transaction, 'factura_sifen', None)
+        if factura_sifen and factura_sifen.cdc:
+            cdc = factura_sifen.cdc[:44]
+            numero_factura = (factura_sifen.numero_factura or f"{EMISOR_ESTABLECIMIENTO}-{EMISOR_PUNTO_EXPEDICION}-{str(seq).zfill(7)}")[:20]
+            timbrado = (factura_sifen.timbrado or EMISOR_TIMBRADO)[:8]
+            protocolo = (factura_sifen.protocolo_autorizacion or f"SIFEN-AUT-{timezone.now().strftime('%Y%m%d')}-{str(seq).zfill(6)}")[:50]
+            fecha_emision = factura_sifen.fecha_emision or transaction.fecha_pago or transaction.created_at or timezone.now()
+            xml_firmado = factura_sifen.xml_firmado or ''
+            qr_data = factura_sifen.qr_data or ''
+        else:
+            numero_factura = f"{EMISOR_ESTABLECIMIENTO}-{EMISOR_PUNTO_EXPEDICION}-{str(seq).zfill(7)}"[:20]
+            timbrado = EMISOR_TIMBRADO[:8]
+            fecha_emision = transaction.fecha_pago or transaction.created_at or timezone.now()
             cdc = generate_cdc(
                 tipo_documento='01',
                 ruc_emisor=EMISOR_RUC,
@@ -302,24 +319,48 @@ class KudeService:
                 numero_documento=seq,
                 fecha_emision=transaction.created_at or timezone.now(),
             )
+            protocolo = f"SIFEN-AUT-{timezone.now().strftime('%Y%m%d')}-{str(seq).zfill(6)}"[:50]
+            xml_firmado = ''
+            qr_data = ''
 
-            # Protocolo formal SIFEN
-            protocolo = f"SIFEN-AUT-{timezone.now().strftime('%Y%m%d')}-{str(seq).zfill(6)}"
+        for attempt in range(2):
+            try:
+                with db_transaction.atomic():
+                    existing = ElectronicInvoice.objects.filter(transaction=transaction).first()
+                    if existing:
+                        return existing
 
-            invoice = ElectronicInvoice(
-                transaction=transaction,
-                cdc=cdc,
-                timbrado=EMISOR_TIMBRADO,
-                numero_factura=numero_factura,
-                fecha_emision=transaction.fecha_pago or transaction.created_at or timezone.now(),
-                estado=ElectronicInvoice.EstadoSifen.APROBADO,
-                protocolo_autorizacion=protocolo,
-            )
-            invoice.xml_firmado = generate_sifen_xml(invoice)
-            invoice.qr_data = generate_qr_url(invoice)
-            invoice.save()
+                    if attempt > 0 or ElectronicInvoice.objects.filter(cdc=cdc).exists():
+                        rand_code = str(uuid.uuid4().int % 1_000_000_000).zfill(9)
+                        cdc = generate_cdc(
+                            tipo_documento='01',
+                            ruc_emisor=EMISOR_RUC,
+                            dv_emisor=EMISOR_DV,
+                            establecimiento=EMISOR_ESTABLECIMIENTO,
+                            punto_expedicion=EMISOR_PUNTO_EXPEDICION,
+                            numero_documento=seq,
+                            fecha_emision=transaction.created_at or timezone.now(),
+                            codigo_seguridad=rand_code,
+                        )
 
-            return invoice
+                    invoice = ElectronicInvoice(
+                        transaction=transaction,
+                        cdc=cdc,
+                        timbrado=timbrado,
+                        numero_factura=numero_factura,
+                        fecha_emision=fecha_emision,
+                        estado=ElectronicInvoice.EstadoSifen.APROBADO,
+                        protocolo_autorizacion=protocolo,
+                    )
+                    invoice.xml_firmado = xml_firmado or generate_sifen_xml(invoice)
+                    invoice.qr_data = qr_data or generate_qr_url(invoice)
+                    invoice.save()
+                    return invoice
+            except IntegrityError:
+                if attempt == 1:
+                    raise
+
+        raise RuntimeError("No se pudo generar la factura electrónica KuDE.")
 
     @classmethod
     def lookup_invoice(cls, identifier: str) -> Optional[ElectronicInvoice]:
