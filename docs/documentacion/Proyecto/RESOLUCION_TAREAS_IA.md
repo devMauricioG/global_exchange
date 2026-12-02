@@ -39,6 +39,7 @@ Este documento recopila de manera ordenada las tareas desarrolladas con asistenc
 | **SCRUM-123** | Orquestación transaccional atómica de operaciones en efectivo con caja y facturación | Sprint 5 / Cajas | Armando Machuca | Finalizado |
 | **SCRUM-136** | Selector dinámico multidivisa y cotización cruzada en Kiosko | Sprint 5 / Kiosk | Armando Machuca | Finalizado |
 | **SCRUM-138** | Vinculación y visualización compartida de transacciones entre Usuario y Cliente | Sprint 5 / Kiosk | Armando Machuca | Finalizado |
+| **SCRUM-145** | Restricción de efectivo en órdenes web y visibilidad clara de Kiosco para clientes | Sprint 5 / Kiosk | Armando Machuca | Finalizado |
 | **SCRUM-146** | Fix del botón eliminar cliente con confirmación y baja lógica segura | Sprint 5 / Clientes | Armando Machuca | Finalizado |
 
 
@@ -1036,7 +1037,36 @@ Este documento recopila de manera ordenada las tareas desarrolladas con asistenc
 
 ---
 
-### 32. SCRUM-146: Fix del botón eliminar cliente con confirmación y baja lógica segura
+### 32. SCRUM-145: Restricción de efectivo en órdenes web y visibilidad clara de Kiosco para clientes
+
+* **Objetivo:** Modificar `payments/forms.py` y vistas/formularios de transacciones web para excluir el método de pago en efectivo (`EFECTIVO`) cuando el cliente opera online, añadiendo en el menú y panel del cliente un banner y acceso claro al Kiosco Presencial.
+* **Aportes y Solución con IA:**
+  * **Exclusión en Medios de Pago (`payments/forms.py`):**
+    * `PaymentMethodForm.__init__` filtra `tipo_medio.choices` para excluir `PaymentMethod.TipoMedio.EFECTIVO` en el canal web y API.
+  * **Exclusión en Órdenes Web (`transactions/forms.py`, `transactions/views.py`):**
+    * `TransactionOrderForm.__init__` excluye `EFECTIVO` del queryset de `medio_pago_origen`.
+    * `TransactionCreateView` excluye `EFECTIVO` al resolver el medio predeterminado.
+    * `TransactionCreateApiView` rechaza con HTTP `400` cualquier `medio_pago_id` de tipo `EFECTIVO`, redirigiendo conceptualmente al Kiosco Presencial.
+  * **Visibilidad de Kiosco Presencial (`templates/base.html`, `templates/home.html`, `templates/transactions/transaction_create.html`):**
+    * Enlace `🏧 Kiosco Presencial` en el menú de navegación principal.
+    * Banner destacado en `templates/home.html` para clientes (`not user.is_staff and not user.is_superuser`) con botón directo a `/kiosk/`.
+    * Aviso en `templates/transactions/transaction_create.html` para operaciones en efectivo.
+  * **Pruebas y Verificación:**
+    * 8 nuevas pruebas unitarias e integración en `transactions/tests/test_scrum_145_cash_web_restriction.py`.
+    * Suite global completa: **691/691 tests OK** sin regresiones.
+* **Archivos intervenidos:**
+  * `payments/forms.py`
+  * `transactions/forms.py`
+  * `transactions/views.py`
+  * `templates/base.html`
+  * `templates/home.html`
+  * `templates/transactions/transaction_create.html`
+  * `transactions/tests/test_scrum_145_cash_web_restriction.py`
+  * `docs/documentacion/SCRUM-145.md`
+
+---
+
+### 33. SCRUM-146: Fix del botón eliminar cliente con confirmación y baja lógica segura
 
 * **Objetivo:** Reparar `ClienteDeleteView` en `customers/views.py` y la plantilla de confirmación `cliente_confirm_delete.html` para corregir el envío del formulario y ejecutar inactivación lógica (`is_active=False`) cuando existan transacciones o cuentas vinculadas, evitando excepciones de clave foránea.
 * **Aportes y Solución con IA:**

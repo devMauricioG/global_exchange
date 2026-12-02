@@ -18,6 +18,11 @@ class PaymentMethodForm(forms.ModelForm):
 
     Aplica clases CSS conformes al diseño de Global Exchange (`form-input`, `form-select`, `form-checkbox`)
     y añade validaciones de campos requeridos.
+
+    .. note::
+        El tipo ``EFECTIVO`` se excluye de las opciones disponibles en el canal web
+        (SCRUM-145). Las operaciones en efectivo solo son válidas a través del
+        Kiosco de Autoservicio Presencial (``/kiosk/``).
     """
 
     class Meta:
@@ -106,6 +111,13 @@ class PaymentMethodForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['entidad_bancaria'].queryset = EntidadFinanciera.objects.filter(activo=True)
+        # SCRUM-145: Excluir EFECTIVO del selector en el canal web; solo disponible en Kiosco presencial.
+        web_choices = [
+            (value, label)
+            for value, label in self.fields['tipo_medio'].choices
+            if value != PaymentMethod.TipoMedio.EFECTIVO
+        ]
+        self.fields['tipo_medio'].choices = web_choices
 
     def clean(self):
         cleaned_data = super().clean()
