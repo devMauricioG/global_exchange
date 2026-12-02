@@ -121,7 +121,12 @@
                         </td>
                         <td style="padding: 0.75rem 0.5rem;">
                             <div style="font-weight: 600; color: var(--text-main);">{{ m.get_movement_type_display }}</div>
-                            <div style="font-size: 0.8rem; color: var(--text-subtle);">{{ m.concept }}</div>
+                            <div style="font-size: 0.8rem; color: var(--text-subtle);">
+                                {{ m.concept }}
+                                {% if m.transaction %}
+                                &bull; <a href="{% url 'transactions:detail' m.transaction.pk %}" style="color: var(--primary); font-weight: 700; text-decoration: none;">{{ m.transaction.codigo_referencia }}</a>
+                                {% endif %}
+                            </div>
                         </td>
                         <td style="padding: 0.75rem 0.5rem; text-align: center;">
                             {% if m.flow == 'IN' %}

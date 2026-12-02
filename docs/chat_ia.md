@@ -727,3 +727,21 @@ consigna. Cada integrante agrega su propia entrada al usar una IA.
     - Agregadas **5 pruebas automatizadas** en `customers/tests_scrum_146_safe_delete.py`.
     - Suite global: **688/688 tests OK** y compilación Sphinx HTML exitosa bajo `-W`.
     - Documentación técnica en `docs/documentacion/SCRUM-146.md` y actualización de `RESOLUCION_TAREAS_IA.md`.
+
+---
+
+## Mauricio González — 02/12/2026 — Antigravity
+
+**Contexto:** Sprint 6 / Kiosko-Caja — Servicio de validación de saldo y denominaciones en TurnoCaja y asentamiento atómico de movimientos (SCRUM-137)
+
+**Resumen:**
+- Extendí `transactions/services.py`, `apps/cash/services.py` y `transactions/kiosk_views.py` para conectar integralmente el Kiosco con los turnos activos de Caja y validar disponibilidad física antes de liquidar:
+  - **Pre-validación en `transactions/services.py`:**
+    - Agregué `TransactionService.resolve_active_cash_shift()` y `TransactionService.check_cash_shift_availability()` con validación de saldo monetario del `CashShift` y combinabilidad exacta de billetes en `BanknoteInventory` / `denominations_breakdown_json`.
+    - Extendí `TransactionService.process_cash_payment()` con bloqueo pesimista (`select_for_update`), divisas explícitas (`currency_in`, `currency_out`) y sincronización atómica con `InventoryService.register_exchange_operation()`.
+  - **Integración Kiosco ↔ Caja (`transactions/kiosk_views.py`, `templates/kiosk/kiosk_home.html`, `templates/cash/*.html`):**
+    - Conecté `KioskHomeView` y `KioskTransactApiView` al `TurnoCaja` activo para asentar `MovimientoCaja` IN/OUT con rollback total ante faltantes y visibilidad inmediata en `/cash/`.
+  - **Calidad y Documentación:**
+    - Agregadas **6 pruebas unitarias e integración** en `transactions/tests/test_scrum_137_cash_kiosk_validation.py`.
+    - Suite global: **707/707 tests OK** y compilación Sphinx HTML exitosa bajo `-W`.
+    - Documentación técnica en `docs/documentacion/SCRUM-137.md`, actualización de `RESOLUCION_TAREAS_IA.md` y `TAREAS.md`.
