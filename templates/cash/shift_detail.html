@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{% load auth_tags %}
+{% load currency_filters auth_tags %}
+
 
 {% block title %}Acta de Arqueo y Cierre de Caja — {{ shift.shift_number }}{% endblock %}
 
@@ -213,8 +214,8 @@
                                 {% endif %}
                             </td>
                             <td style="padding: 0.5rem; font-weight: 700;">{{ m.currency.code }}</td>
-                            <td style="padding: 0.5rem; text-align: right; font-weight: 700;">{{ m.amount|floatformat:2 }}</td>
-                            <td style="padding: 0.5rem; text-align: right; color: var(--text-main);">{{ m.resulting_balance|floatformat:2 }}</td>
+                            <td style="padding: 0.5rem; text-align: right; font-weight: 700;">{{ m.amount|format_currency:m.currency }}</td>
+                            <td style="padding: 0.5rem; text-align: right; color: var(--text-main);">{{ m.resulting_balance|format_currency:m.currency }}</td>
                             <td style="padding: 0.5rem; color: var(--text-subtle);">{{ m.receipt_number|default:"-" }}</td>
                         </tr>
                         {% empty %}
