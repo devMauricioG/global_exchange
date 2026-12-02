@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load currency_filters %}
 
 {% block title %}Gestión de Cajas y Turnos — Global Exchange{% endblock %}
 
@@ -138,10 +139,10 @@
                             {{ m.currency.code }}
                         </td>
                         <td style="padding: 0.75rem 0.5rem; text-align: right; font-weight: 800; {% if m.flow == 'IN' %}color: var(--success);{% else %}color: var(--danger);{% endif %}">
-                            {% if m.flow == 'IN' %}+{% else %}-{% endif %}{{ m.amount|floatformat:2 }}
+                            {% if m.flow == 'IN' %}+{% else %}-{% endif %}{{ m.amount|format_currency:m.currency }}
                         </td>
                         <td style="padding: 0.75rem 0.5rem; text-align: right; font-weight: 700; color: var(--text-main);">
-                            {{ m.resulting_balance|floatformat:2 }}
+                            {{ m.resulting_balance|format_currency:m.currency }}
                         </td>
                         <td style="padding: 0.75rem 0.5rem; color: var(--text-subtle); font-size: 0.8rem;">
                             {{ m.receipt_number|default:"-" }}

@@ -1106,7 +1106,7 @@
             const num = Number(val);
             if (!Number.isFinite(num)) return String(val);
             return num.toLocaleString('es-PY', {
-                minimumFractionDigits: decimals !== undefined ? Math.min(decimals, 2) : 0,
+                minimumFractionDigits: decimals !== undefined ? decimals : 0,
                 maximumFractionDigits: decimals !== undefined ? decimals : 6,
             });
         }
@@ -1125,6 +1125,8 @@
             const bar = document.getElementById('quickAmountsBar');
             if (!bar) return;
             const activeCode = getActiveInputCurrencyCode();
+            const activeCurrency = currenciesCatalog.find(currency => currency.code === activeCode);
+            const activeDecimals = activeCurrency ? activeCurrency.decimals : 2;
             const presets = (activeCode === 'PYG' || activeCode === 'ARS')
                 ? ['50000', '100000', '500000', '1000000']
                 : ['50', '100', '200', '500'];
@@ -1134,7 +1136,7 @@
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'btn-quick-amt';
-                btn.innerText = Number(p).toLocaleString('es-PY') + ' ' + activeCode;
+                btn.innerText = formatNumber(p, activeDecimals) + ' ' + activeCode;
                 btn.onclick = () => {
                     currentAmount = p;
                     document.getElementById('amountDisplay').innerText = currentAmount;

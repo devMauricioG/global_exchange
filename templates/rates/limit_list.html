@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load currency_filters %}
 
 {% block title %}Límites Operativos — Global Exchange{% endblock %}
 
@@ -110,25 +111,25 @@
                         </span>
                     </td>
                     <td style="text-align: right; font-weight: 600; color: var(--text-main);">
-                        {{ limit.monto_minimo }} {{ limit.currency.code }}
+                        {{ limit.monto_minimo|format_currency:limit.currency }}
                     </td>
                     <td style="text-align: right; font-weight: 600; color: var(--text-main);">
                         {% if limit.monto_maximo > 0 %}
-                            {{ limit.monto_maximo }} {{ limit.currency.code }}
+                            {{ limit.monto_maximo|format_currency:limit.currency }}
                         {% else %}
                             <span style="color: var(--text-muted); font-style: italic;">Sin Máx</span>
                         {% endif %}
                     </td>
                     <td style="text-align: right; font-weight: 600; color: #34d399;">
                         {% if limit.limite_diario > 0 %}
-                            {{ limit.limite_diario }} {{ limit.currency.code }}
+                            {{ limit.limite_diario|format_currency:limit.currency }}
                         {% else %}
                             <span style="color: var(--text-muted); font-style: italic;">Sin Límite</span>
                         {% endif %}
                     </td>
                     <td style="text-align: right; font-weight: 600; color: #60a5fa;">
                         {% if limit.limite_mensual > 0 %}
-                            {{ limit.limite_mensual }} {{ limit.currency.code }}
+                            {{ limit.limite_mensual|format_currency:limit.currency }}
                         {% else %}
                             <span style="color: var(--text-muted); font-style: italic;">Sin Límite</span>
                         {% endif %}

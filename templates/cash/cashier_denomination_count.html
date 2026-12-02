@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load currency_filters %}
 
 {% block title %}Arqueo Físico por Denominación — Global Exchange{% endblock %}
 
@@ -72,7 +73,7 @@
                                     {{ count.denomination }}
                                 </td>
                                 <td style="padding: 0.75rem 0.5rem; color: var(--text-muted);">
-                                    {{ count.denomination.value|floatformat:2 }}
+                                    {{ count.denomination.value|format_currency:count.currency }}
                                 </td>
                                 <td style="padding: 0.75rem 0.5rem; text-align: right;">
                                     <div style="display: inline-flex; align-items: center; gap: 0.5rem;">
