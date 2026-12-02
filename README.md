@@ -53,6 +53,32 @@ Ejecuta el siguiente comando para descargar las imágenes, construir el backend 
 docker compose up --build -d
 ```
 
+### Scripts de despliegue (SCRUM-148)
+
+Los scripts automatizan el build, inicio de contenedores, migraciones, carga de
+datos y validación operativa de Django, PostgreSQL, Keycloak y Mailpit.
+
+```powershell
+# Desarrollo en Windows PowerShell
+.\docker\deploy_dev.ps1
+
+# Producción en Windows PowerShell (requiere .env.prod basado en .env.prod.example)
+.\docker\deploy_prod.ps1
+```
+
+```bash
+# Desarrollo en Linux, macOS o Git Bash
+./docker/deploy_dev.sh
+
+# Producción (requiere .env.prod basado en .env.prod.example)
+./docker/deploy_prod.sh
+```
+
+Los entornos de desarrollo y producción comparten los puertos locales 8000,
+5432, 8080, 8025 y 1025; ejecute solo uno a la vez. Para cambiar de entorno,
+detenga el activo con `docker compose down` o
+`docker compose -f docker-compose.prod.yml down`, según corresponda.
+
 ### 5. Aplicar las migraciones de la base de datos
 Una vez que los contenedores estén activos y la base de datos esté saludable, corre las migraciones de Django:
 
