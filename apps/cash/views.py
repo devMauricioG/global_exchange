@@ -34,6 +34,7 @@ from .forms import (
     CashShiftOpenForm,
 )
 from .models import (
+    AjusteCaja,
     CashMovement,
     CashRegister,
     CashRegisterStatus,
@@ -110,10 +111,54 @@ class CashDashboardView(CashBaseMixin, View):
 
 class CashShiftOpenView(CashBaseMixin, View):
     """
-    Vista para la apertura formal de un turno de caja con fondo inicial (RF-22).
+    Vista para la apertura formal de un turno de caja con fondo inicial (RF-22, SCRUM-139).
+
+    Incluye validación automática de descuadre contra el saldo final del turno previo
+    de la caja seleccionada, desglose de billetes por denominación y divisa, y creación
+    del modelo AjusteCaja si hay discrepancia.
     """
 
     template_name = 'cash/shift_open.html'
+
+    def _build_discrepancy_context(
+        self, form: 'CashShiftOpenForm', register: Optional[CashRegister] = None,
+    ) -> Dict[str, Any]:
+        """Construye el contexto de descuadre para la caja seleccionada."""
+        context: Dict[str, Any] = {
+            'previous_shift': None,
+            'previous_balances': {},
+            'has_previous_shift': False,
+        }
+
+        if not register:
+            return context
+
+        previous_shift, previous_finals = CashService.get_previous_shift_final_balances(register)
+        if previous_shift:
+            context['previous_shift'] = previous_shift
+            context['has_previous_shift'] = True
+
+            prev_display = {}
+            for code, val in previous_finals.items():
+                try:
+                    cur = Currency.objects.get(code=code)
+                    prev_display[code] = {
+                        'amount': val,
+                        'formatted': f"{val:,.4f}",
+                        'currency_name': cur.name,
+                        'symbol': cur.symbol,
+                    }
+                except Currency.DoesNotExist:
+                    prev_display[code] = {
+                        'amount': val,
+                        'formatted': f"{val:,.4f}",
+                        'currency_name': code,
+                        'symbol': '$',
+                    }
+            context['previous_balances'] = prev_display
+            form.previous_balances = prev_display
+
+        return context
 
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         # Si el cajero ya tiene un turno abierto, redirigir al dashboard
@@ -127,7 +172,22 @@ class CashShiftOpenView(CashBaseMixin, View):
             return redirect('cash:dashboard')
 
         form = CashShiftOpenForm()
-        return render(request, self.template_name, {'form': form})
+
+        # Pre-cargar descuadre para la primera caja disponible (si existe)
+        register_id = request.GET.get('register')
+        register = None
+        if register_id:
+            try:
+                register = CashRegister.objects.get(pk=register_id, is_active=True)
+            except CashRegister.DoesNotExist:
+                pass
+
+        discrepancy_context = self._build_discrepancy_context(form, register)
+
+        return render(request, self.template_name, {
+            'form': form,
+            **discrepancy_context,
+        })
 
     def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         active_shift = CashShift.objects.filter(cashier=request.user, status=ShiftStatus.OPEN).first()
@@ -136,14 +196,63 @@ class CashShiftOpenView(CashBaseMixin, View):
             return redirect('cash:dashboard')
 
         form = CashShiftOpenForm(request.POST)
+
+        # Detectar descuadre para la caja seleccionada en el POST
+        register = None
+        discrepancy_context: Dict[str, Any] = {}
+        if form.is_valid() or 'cash_register' in request.POST:
+            try:
+                register_id = request.POST.get('cash_register')
+                if register_id:
+                    register = CashRegister.objects.get(pk=register_id, is_active=True)
+            except (CashRegister.DoesNotExist, ValueError):
+                pass
+
+        if register:
+            discrepancy_context = self._build_discrepancy_context(form, register)
+
+            # Marcar si hay descuadre real comparando los montos
+            if form.is_valid() and discrepancy_context.get('has_previous_shift'):
+                initial_balances = form.cleaned_data.get('initial_balances', {})
+                previous_balances = discrepancy_context.get('previous_balances', {})
+                has_disc = False
+                for code, prev_info in previous_balances.items():
+                    init_val = Decimal(str(initial_balances.get(code, '0.00')))
+                    prev_val = prev_info['amount']
+                    if init_val != prev_val:
+                        has_disc = True
+                        break
+                # También verificar divisas declaradas que no estaban en el turno previo
+                for code, val in initial_balances.items():
+                    if Decimal(str(val)) > 0 and code not in previous_balances:
+                        has_disc = True
+                        break
+                form.has_discrepancy = has_disc
+
+                # Re-validate after setting discrepancy flag
+                if has_disc:
+                    form.full_clean()
+
         if form.is_valid():
             keycloak_sub = request.session.get('oidc_id_token_sub', '')
             try:
                 shift = form.save(cashier=request.user, keycloak_user_id=keycloak_sub)
-                messages.success(
-                    request,
-                    f"¡Turno {shift.shift_number} abierto exitosamente en la caja {shift.cash_register.register_code}!"
-                )
+
+                # Comprobar si se generaron ajustes
+                adjustments_count = AjusteCaja.objects.filter(shift=shift).count()
+                if adjustments_count > 0:
+                    messages.warning(
+                        request,
+                        f"¡Turno {shift.shift_number} abierto en la caja "
+                        f"{shift.cash_register.register_code} con {adjustments_count} "
+                        f"ajuste(s) de descuadre registrado(s) respecto al turno previo!"
+                    )
+                else:
+                    messages.success(
+                        request,
+                        f"¡Turno {shift.shift_number} abierto exitosamente en la caja "
+                        f"{shift.cash_register.register_code}!"
+                    )
                 return redirect('cash:dashboard')
             except CashError as err:
                 messages.error(request, str(err))
@@ -151,7 +260,10 @@ class CashShiftOpenView(CashBaseMixin, View):
                 logger.exception("Error al abrir turno de caja: %s", exc)
                 messages.error(request, "Ocurrió un error inesperado al intentar abrir el turno.")
 
-        return render(request, self.template_name, {'form': form})
+        return render(request, self.template_name, {
+            'form': form,
+            **discrepancy_context,
+        })
 
 
 class CashMovementCreateView(CashBaseMixin, View):

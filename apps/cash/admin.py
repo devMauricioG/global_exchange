@@ -6,7 +6,7 @@ from typing import Any
 from django.contrib import admin
 from django.utils.html import format_html
 
-from .models import CashMovement, CashRegister, CashShift
+from .models import CashMovement, CashRegister, CashShift, AjusteCaja
 
 
 @admin.register(CashRegister)
@@ -114,6 +114,65 @@ class CashMovementAdmin(admin.ModelAdmin):
         if obj.flow == 'IN':
             return format_html('<span style="color: #10B981; font-weight: bold;">▲ IN</span>')
         return format_html('<span style="color: #EF4444; font-weight: bold;">▼ OUT</span>')
+
+
+# ==============================================================================
+# SCRUM-139 — Ajustes de Apertura por Descuadre
+# ==============================================================================
+
+@admin.register(AjusteCaja)
+class AjusteCajaAdmin(admin.ModelAdmin):
+    """Auditoría inmutable de ajustes de apertura por descuadre entre turnos (SCRUM-139)."""
+
+    list_display = (
+        'id',
+        'shift',
+        'previous_shift',
+        'currency',
+        'previous_final_balance',
+        'declared_initial_balance',
+        'difference_badge',
+        'motivo',
+        'created_by',
+        'created_at',
+    )
+    list_filter = ('motivo', 'currency', 'created_at')
+    search_fields = (
+        'shift__shift_number',
+        'previous_shift__shift_number',
+        'currency__code',
+        'created_by__username',
+        'motivo_detalle',
+    )
+    readonly_fields = [f.name for f in AjusteCaja._meta.fields]
+    ordering = ['-created_at']
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description='Diferencia')
+    def difference_badge(self, obj: AjusteCaja) -> str:
+        if obj.difference > 0:
+            color = '#10B981'
+            prefix = '+'
+        elif obj.difference < 0:
+            color = '#EF4444'
+            prefix = ''
+        else:
+            color = '#6B7280'
+            prefix = ''
+        return format_html(
+            '<span style="color: {}; font-weight: bold;">{}{}</span>',
+            color,
+            prefix,
+            f"{obj.difference:,.4f}",
+        )
 
 
 # ==============================================================================
