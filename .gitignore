@@ -5,6 +5,7 @@ env/
 
 # Variables de entorno y credenciales
 .env
+.env.prod
 
 # Cache de Python y archivos compilados
 __pycache__/
