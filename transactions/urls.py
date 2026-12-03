@@ -4,6 +4,7 @@ Rutas URL para la aplicación de Transacciones Cambiarias (transactions).
 
 from django.urls import include, path
 from transactions.views import (
+    ProfitDashboardView,
     TransactionAnalyticsApiView,
     TransactionAnalyticsExportCsvView,
     TransactionAnalyticsExportPdfView,
@@ -49,6 +50,7 @@ urlpatterns = [
     path('reports/', TransactionAnalyticsReportView.as_view(), name='analytics_report'),
     path('reports/export/csv/', TransactionAnalyticsExportCsvView.as_view(), name='analytics_export_csv'),
     path('reports/export/pdf/', TransactionAnalyticsExportPdfView.as_view(), name='analytics_export_pdf'),
+    path('dashboard/profits/', ProfitDashboardView.as_view(), name='dashboard_profits'),
     path('api/analytics/', TransactionAnalyticsApiView.as_view(), name='api_analytics'),
     # Terminal de autoservicio Kiosco
     path('kiosk/', include('transactions.kiosk_urls')),

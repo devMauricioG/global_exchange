@@ -815,3 +815,19 @@ consigna. Cada integrante agrega su propia entrada al usar una IA.
 - Elaboré el borrador formal del Informe Final en `docs/documentacion/Proyecto/EQUIPO_08_A_INF_01.md`, preparado para incorporar la carátula institucional y exportarse a PDF. El documento cubre las secciones solicitadas por la guía: introducción, perfiles del equipo, proceso, oportunidades de mejora, lecciones aprendidas, experiencias relevantes, contraste con los requerimientos de IS1 y conclusiones.
 - Fundamenté el proceso en Scrum, Jira y Git Flow a partir de las evidencias disponibles en el repositorio: ramas de funcionalidades, `develop`, hotfixes, documentación de tareas y pruebas.
 - Corregí el docstring de `apps/cash/forms.py` para eliminar una advertencia de reStructuredText durante la generación con Sphinx.
+## Mauricio González — 03/12/2026 — Antigravity
+
+**Contexto:** Sprint 6 / Inteligencia Financiera — Tablero interactivo de control de ganancias y evolución de tasas (SCRUM-152)
+
+**Resumen:**
+- Completé el tablero gerencial interactivo de inteligencia financiera conectado al motor analítico de `SCRUM-151`:
+  - **Backend (`transactions/analytics.py`, `transactions/views.py`, `transactions/urls.py`):**
+    - Incorporé soporte del parámetro `rate_pair` y `available_rate_pairs` en `TransactionAnalyticsService` para filtrar dinámicamente la serie histórica `rate_evolution`.
+    - Creé `ProfitDashboardView` en `/transactions/dashboard/profits/` (`transactions:dashboard_profits`) restringida por RBAC (`admin`, `operator`).
+  - **Frontend Chart.js (`templates/transactions/dashboard_profits.html`, `templates/base.html`, `templates/transactions/analytics_report.html`):**
+    - Construí el tablero responsivo con 4 KPIs dinámicos y 5 gráficos Chart.js v4.4.7: tendencia de utilidades netas (`Spread + Comisiones`), volumen diario operado, evolución histórica de tasas (`Compra`, `Venta` y `Spread`), utilidad por segmento y rentabilidad por sucursal/caja/canal.
+    - Añadí actualización reactiva por `fetch()` sobre `/transactions/api/analytics/`, sincronización automática de botones de exportación `CSV`/`PDF` y enlace `📈 Tablero de Ganancias` en el sidebar.
+  - **Calidad y Documentación:**
+    - Agregadas **3 pruebas automatizadas** en `transactions/tests/test_scrum_152_dashboard_profits.py`.
+    - Suite global completa: **862/862 tests OK** y compilación Sphinx HTML exitosa.
+    - Documentación técnica en `docs/documentacion/SCRUM-152.md` y actualización de `RESOLUCION_TAREAS_IA.md` y `TAREAS.md`.

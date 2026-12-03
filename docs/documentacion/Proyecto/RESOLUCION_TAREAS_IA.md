@@ -1224,3 +1224,32 @@ Este documento recopila de manera ordenada las tareas desarrolladas con asistenc
   * `docs/documentacion/Jira workflow/TAREAS.md`
   * `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`
   * `docs/chat_ia.md`
+
+---
+
+### 38. SCRUM-152: Tablero interactivo de control de ganancias y evolución de tasas
+
+* **Objetivo:** Implementar el tablero gerencial interactivo en `templates/transactions/dashboard_profits.html` con gráficos Chart.js responsivos de tendencias de volumen, márgenes por spread, comisiones, utilidades netas y evolución histórica de cotizaciones.
+* **Aportes y Solución con IA:**
+  * **Backend y Vista (`transactions/analytics.py`, `transactions/views.py`, `transactions/urls.py`):**
+    * Extensión de `TransactionAnalyticsService` con el parámetro `rate_pair` y listado `available_rate_pairs` para filtrar la serie histórica `rate_evolution`.
+    * Creación de `ProfitDashboardView` (`/transactions/dashboard/profits/`) protegida con RBAC (`admin`, `operator`) e hidratación inicial segura vía `json_script`.
+  * **Frontend Chart.js Responsivo (`templates/transactions/dashboard_profits.html`, `templates/base.html`, `templates/transactions/analytics_report.html`):**
+    * Diseño de 4 KPIs dinámicos y 5 gráficos interactivos en Chart.js v4.4.7: tendencia diaria de utilidades (`Spread + Comisiones` y utilidad neta), volumen operado diario, evolución histórica de compra/venta/spread, distribución por segmento (`MIN/MAY/COR/VIP`) y rentabilidad por sucursal/caja/canal.
+    * Filtros reactivos por AJAX contra `/transactions/api/analytics/` sin recarga completa y sincronización de exportación `CSV` / `PDF`.
+    * Enlace integrado en el sidebar (`📈 Tablero de Ganancias`) y enlace bidireccional con `analytics_report.html`.
+  * **Pruebas y Verificación:**
+    * 3 nuevas pruebas automatizadas en `transactions/tests/test_scrum_152_dashboard_profits.py`.
+    * Suite global completa: **862/862 tests OK** y build Sphinx HTML sin errores.
+* **Archivos intervenidos:**
+  * `transactions/analytics.py`
+  * `transactions/views.py`
+  * `transactions/urls.py`
+  * `templates/transactions/dashboard_profits.html`
+  * `templates/transactions/analytics_report.html`
+  * `templates/base.html`
+  * `transactions/tests/test_scrum_152_dashboard_profits.py`
+  * `docs/documentacion/SCRUM-152.md`
+  * `docs/documentacion/Jira workflow/TAREAS.md`
+  * `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`
+  * `docs/chat_ia.md`

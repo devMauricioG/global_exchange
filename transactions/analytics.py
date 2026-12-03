@@ -349,6 +349,9 @@ class TransactionAnalyticsService:
         caja_id_raw = str(raw.get('caja_id') or '').strip()
         caja_id = caja_id_raw if (caja_id_raw == 'ONLINE' or caja_id_raw.isdigit()) else ''
 
+        rate_pair_raw = str(raw.get('rate_pair') or '').strip().upper()
+        rate_pair = rate_pair_raw if ('/' in rate_pair_raw and len(rate_pair_raw.split('/')) == 2) else ''
+
         period_labels = dict(PERIOD_CHOICES)
         period_label = 'Rango personalizado' if period == 'custom' else period_labels.get(period, 'Todo el historial')
 
@@ -365,6 +368,7 @@ class TransactionAnalyticsService:
             'estado': estado,
             'sucursal': sucursal,
             'caja_id': caja_id,
+            'rate_pair': rate_pair,
         }
 
     @classmethod
@@ -832,8 +836,34 @@ class TransactionAnalyticsService:
         registers = list(CashRegister.objects.filter(is_active=True).order_by('branch_name', 'register_code'))
 
         # Evolución histórica de tasas para el filtro seleccionado (alimenta SCRUM-152)
+        pair_tuples = list(
+            ExchangeRate.objects.values_list('base_currency__code', 'target_currency__code')
+            .distinct()
+            .order_by('base_currency__code', 'target_currency__code')
+        )
+        available_rate_pairs = [f"{b}/{t}" for b, t in pair_tuples]
+
+        selected_rate_pair = filters.get('rate_pair') or ''
+        if not selected_rate_pair:
+            if filters.get('moneda'):
+                m_code = filters['moneda']
+                if f"{m_code}/PYG" in available_rate_pairs:
+                    selected_rate_pair = f"{m_code}/PYG"
+                else:
+                    matching = [p for p in available_rate_pairs if m_code in p.split('/')]
+                    selected_rate_pair = matching[0] if matching else ''
+            elif 'USD/PYG' in available_rate_pairs:
+                selected_rate_pair = 'USD/PYG'
+            elif available_rate_pairs:
+                selected_rate_pair = available_rate_pairs[0]
+
+        filters['rate_pair'] = selected_rate_pair
+
         rate_qs = ExchangeRate.objects.select_related('base_currency', 'target_currency').order_by('valid_from')
-        if filters.get('moneda'):
+        if selected_rate_pair and '/' in selected_rate_pair:
+            b_code, t_code = selected_rate_pair.split('/', 1)
+            rate_qs = rate_qs.filter(base_currency__code__iexact=b_code, target_currency__code__iexact=t_code)
+        elif filters.get('moneda'):
             code = filters['moneda']
             rate_qs = rate_qs.filter(Q(base_currency__code__iexact=code) | Q(target_currency__code__iexact=code))
         else:
@@ -865,6 +895,7 @@ class TransactionAnalyticsService:
                 'operation_types': Transaction.TipoOperacion.choices,
                 'branches': branches,
                 'registers': registers,
+                'available_rate_pairs': available_rate_pairs,
                 'statuses': (
                     ('COMPLETADA', 'Completadas / Liquidadas'),
                     ('ALL', 'Todos los estados'),
@@ -916,7 +947,9 @@ class TransactionAnalyticsService:
                 'estado': filters['estado'],
                 'sucursal': filters['sucursal'],
                 'caja_id': filters['caja_id'],
+                'rate_pair': filters.get('rate_pair', ''),
             },
+            'available_rate_pairs': report.get('filter_options', {}).get('available_rate_pairs', []),
             'kpis': {
                 'total_matching_all_states': kpis['total_matching_all_states'],
                 'completed_count': kpis['completed_count'],

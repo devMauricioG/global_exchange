@@ -115,6 +115,9 @@
             <p>Volumen operado, margen de spread obtenido y comisiones por segmento con filtros temporales y exportación (SCRUM-151).</p>
         </div>
         <div class="export-actions">
+            <a href="{% url 'transactions:dashboard_profits' %}{% if query_string %}?{{ query_string }}{% endif %}" class="btn btn-secondary">
+                📈 Tablero Gráfico
+            </a>
             <a href="{% url 'transactions:analytics_export_csv' %}{% if query_string %}?{{ query_string }}{% endif %}" class="btn btn-secondary">
                 ⬇️ Exportar CSV
             </a>

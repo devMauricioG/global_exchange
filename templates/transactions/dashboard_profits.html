@@ -1,0 +1,820 @@
+{% extends "base.html" %}
+{% load currency_filters %}
+
+{% block title %}Tablero de Ganancias y Evolución de Tasas — Global Exchange{% endblock %}
+
+{% block extra_head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<style>
+    .profits-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
+        flex-wrap: wrap;
+        gap: 1rem;
+        margin-bottom: 1.5rem;
+    }
+    .profits-header h1 {
+        font-size: 1.75rem;
+        font-weight: 800;
+        letter-spacing: -0.025em;
+        margin: 0;
+    }
+    .profits-header p {
+        color: var(--text-muted);
+        margin-top: 0.25rem;
+        font-size: 0.92rem;
+    }
+    .header-actions {
+        display: flex;
+        gap: 0.6rem;
+        flex-wrap: wrap;
+    }
+    .filter-panel {
+        margin-bottom: 1.5rem;
+    }
+    .filter-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+        gap: 0.85rem;
+        align-items: end;
+    }
+    .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 1rem;
+        margin-bottom: 1.5rem;
+    }
+    .kpi-card {
+        background: linear-gradient(145deg, var(--bg-card), #111b2d);
+        border: 1px solid var(--border-color);
+        border-radius: 0.95rem;
+        padding: 1.2rem 1.25rem;
+        border-left: 4px solid var(--primary);
+        transition: transform 0.15s ease;
+    }
+    .kpi-card.spread { border-left-color: #10b981; }
+    .kpi-card.comm { border-left-color: #6366f1; }
+    .kpi-card.profit { border-left-color: #f59e0b; }
+    .kpi-label {
+        font-size: 0.74rem;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--text-muted);
+        font-weight: 700;
+    }
+    .kpi-value {
+        font-size: 1.6rem;
+        font-weight: 800;
+        color: var(--text-main);
+        margin-top: 0.35rem;
+        font-variant-numeric: tabular-nums;
+    }
+    .kpi-sub {
+        font-size: 0.78rem;
+        color: var(--text-subtle);
+        margin-top: 0.3rem;
+    }
+    .charts-grid-2 {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+        gap: 1.25rem;
+        margin-bottom: 1.5rem;
+    }
+    .chart-card {
+        background: var(--bg-card);
+        border: 1px solid var(--border-color);
+        border-radius: 1rem;
+        padding: 1.35rem;
+        margin-bottom: 1.25rem;
+    }
+    .charts-grid-2 .chart-card {
+        margin-bottom: 0;
+    }
+    .chart-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+        margin-bottom: 1rem;
+    }
+    .chart-title {
+        font-size: 1.1rem;
+        font-weight: 700;
+        color: var(--text-main);
+        margin: 0;
+    }
+    .chart-subtitle {
+        color: var(--text-muted);
+        font-size: 0.82rem;
+        margin-top: 0.2rem;
+    }
+    .chart-wrap {
+        position: relative;
+        height: 320px;
+        width: 100%;
+    }
+    .chart-wrap.tall {
+        height: 360px;
+    }
+    .chart-empty {
+        display: none;
+        position: absolute;
+        inset: 0;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        color: var(--text-muted);
+        font-size: 0.9rem;
+        padding: 1.5rem;
+        border: 1px dashed var(--border-color);
+        border-radius: 0.75rem;
+    }
+    .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0.25rem 0.65rem;
+        border-radius: 9999px;
+        font-size: 0.75rem;
+        font-weight: 700;
+        background: rgba(56, 189, 248, 0.14);
+        color: #7dd3fc;
+        border: 1px solid rgba(56, 189, 248, 0.3);
+    }
+    .loading-indicator {
+        display: none;
+        font-size: 0.82rem;
+        color: var(--primary);
+        font-weight: 600;
+    }
+    .loading-indicator.is-visible {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+    }
+    @media (max-width: 640px) {
+        .charts-grid-2 { grid-template-columns: 1fr; }
+        .chart-wrap, .chart-wrap.tall { height: 265px; }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div style="max-width: 1360px; margin: 0 auto;">
+    <!-- Encabezado -->
+    <div class="profits-header">
+        <div>
+            <h1>📈 Tablero de Control de Ganancias y Evolución de Tasas</h1>
+            <p>Monitoreo interactivo de tendencias de volumen operado, margen de spread, comisiones netas y cotizaciones históricas (SCRUM-152).</p>
+        </div>
+        <div class="header-actions">
+            <span id="dashboardLoading" class="loading-indicator" aria-live="polite">⏳ Actualizando métricas...</span>
+            <a id="detailReportLink" href="{% url 'transactions:analytics_report' %}{% if query_string %}?{{ query_string }}{% endif %}" class="btn btn-secondary">
+                📊 Reporte Detallado
+            </a>
+            <a id="exportCsvBtn" href="{% url 'transactions:analytics_export_csv' %}{% if query_string %}?{{ query_string }}{% endif %}" class="btn btn-secondary">
+                ⬇️ Exportar CSV
+            </a>
+            <a id="exportPdfBtn" href="{% url 'transactions:analytics_export_pdf' %}{% if query_string %}?{{ query_string }}{% endif %}" class="btn btn-primary">
+                📄 Exportar PDF
+            </a>
+        </div>
+    </div>
+
+    <!-- Barra de filtros interactivos -->
+    <div class="card filter-panel">
+        <form id="profitsFilterForm" method="get" action="." class="filter-grid">
+            <div>
+                <label class="form-label" for="id_period">Período</label>
+                <select id="id_period" name="period" class="filter-select">
+                    {% for val, label in filter_options.period_options %}
+                        <option value="{{ val }}" {% if filters.period == val %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                    {% if filters.period == 'custom' %}
+                        <option value="custom" selected>Rango personalizado</option>
+                    {% endif %}
+                </select>
+            </div>
+            <div>
+                <label class="form-label" for="id_fecha_desde">Desde</label>
+                <input id="id_fecha_desde" type="date" name="fecha_desde" value="{{ filters.fecha_desde }}" class="filter-input">
+            </div>
+            <div>
+                <label class="form-label" for="id_fecha_hasta">Hasta</label>
+                <input id="id_fecha_hasta" type="date" name="fecha_hasta" value="{{ filters.fecha_hasta }}" class="filter-input">
+            </div>
+            <div>
+                <label class="form-label" for="id_moneda">Divisa</label>
+                <select id="id_moneda" name="moneda" class="filter-select">
+                    <option value="">Todas las divisas</option>
+                    {% for c in filter_options.currencies %}
+                        <option value="{{ c.code }}" {% if filters.moneda == c.code %}selected{% endif %}>{{ c.code }} — {{ c.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="form-label" for="id_segmento">Segmento</label>
+                <select id="id_segmento" name="segmento" class="filter-select">
+                    <option value="">Todos</option>
+                    {% for seg_code, seg_name in filter_options.segments %}
+                        <option value="{{ seg_code }}" {% if filters.segmento == seg_code %}selected{% endif %}>{{ seg_name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="form-label" for="id_sucursal">Sucursal / Canal</label>
+                <select id="id_sucursal" name="sucursal" class="filter-select">
+                    <option value="">Todas</option>
+                    <option value="ONLINE" {% if filters.sucursal == 'ONLINE' %}selected{% endif %}>Canal Online / Digital</option>
+                    {% for b_name in filter_options.branches %}
+                        <option value="{{ b_name }}" {% if filters.sucursal == b_name %}selected{% endif %}>{{ b_name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="form-label" for="id_caja_id">Caja</label>
+                <select id="id_caja_id" name="caja_id" class="filter-select">
+                    <option value="">Todas</option>
+                    <option value="ONLINE" {% if filters.caja_id == 'ONLINE' %}selected{% endif %}>Sin caja (Online)</option>
+                    {% for reg in filter_options.registers %}
+                        <option value="{{ reg.id }}" {% if filters.caja_id == reg.id|stringformat:'s' %}selected{% endif %}>{{ reg.register_code }} ({{ reg.branch_name }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="form-label" for="id_rate_pair">Par de Tasas</label>
+                <select id="id_rate_pair" name="rate_pair" class="filter-select">
+                    {% for pair_label in filter_options.available_rate_pairs %}
+                        <option value="{{ pair_label }}" {% if filters.rate_pair == pair_label %}selected{% endif %}>{{ pair_label }}</option>
+                    {% empty %}
+                        <option value="USD/PYG">USD/PYG</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div style="display: flex; gap: 0.5rem;">
+                <button type="submit" class="btn btn-primary" style="flex: 1;">Actualizar</button>
+                <a href="{% url 'transactions:dashboard_profits' %}" class="btn btn-secondary">Limpiar</a>
+            </div>
+        </form>
+        <div id="filterErrorAlert" class="alert alert-danger" style="display: none; margin-top: 0.85rem; margin-bottom: 0;"></div>
+    </div>
+
+    <!-- Tarjetas KPI -->
+    <section class="kpi-grid" aria-label="KPIs de ganancias cambiarias">
+        <article class="kpi-card">
+            <div class="kpi-label">Volumen Transaccionado</div>
+            <div class="kpi-value" id="kpiVolume">{{ kpis.total_volume_pyg|format_currency:pyg_currency }}</div>
+            <div class="kpi-sub" id="kpiVolumeSub">{{ kpis.analyzed_count }} ops ({{ kpis.buy_count }} compra / {{ kpis.sell_count }} venta)</div>
+        </article>
+        <article class="kpi-card spread">
+            <div class="kpi-label">Ganancia Bruta por Spread</div>
+            <div class="kpi-value" id="kpiSpread" style="color: #34d399;">{{ kpis.total_spread_gain_pyg|format_currency:pyg_currency }}</div>
+            <div class="kpi-sub">Diferencial capturado sobre tasa media</div>
+        </article>
+        <article class="kpi-card comm">
+            <div class="kpi-label">Comisiones Netas</div>
+            <div class="kpi-value" id="kpiCommission" style="color: #a5b4fc;">{{ kpis.total_commission_pyg|format_currency:pyg_currency }}</div>
+            <div class="kpi-sub" id="kpiCommissionSub">Ticket promedio: {{ kpis.avg_ticket_pyg|format_currency:pyg_currency }}</div>
+        </article>
+        <article class="kpi-card profit">
+            <div class="kpi-label">Utilidad Total Neta</div>
+            <div class="kpi-value" id="kpiProfit" style="color: #fbbf24;">{{ kpis.total_profit_pyg|format_currency:pyg_currency }}</div>
+            <div class="kpi-sub" id="kpiProfitSub">Margen neto: {{ kpis.profit_margin_pct|format_number:2 }}%</div>
+        </article>
+    </section>
+
+    <!-- Fila 1 de Gráficos: Tendencia de Utilidades + Volumen Diario -->
+    <div class="charts-grid-2">
+        <section class="chart-card" aria-labelledby="titleProfitTrend">
+            <div class="chart-header">
+                <div>
+                    <h2 id="titleProfitTrend" class="chart-title">💰 Tendencia de Utilidades Netas</h2>
+                    <p class="chart-subtitle">Desglose diario de margen por spread, comisiones y utilidad neta total (PYG).</p>
+                </div>
+                <span class="status-pill" id="pillProfitDays">{{ daily_series|length }} días con actividad</span>
+            </div>
+            <div class="chart-wrap">
+                <canvas id="profitTrendChart" aria-label="Gráfico de tendencia de utilidades netas"></canvas>
+                <div id="emptyProfitTrend" class="chart-empty">No hay utilidades registradas para el filtro seleccionado.</div>
+            </div>
+        </section>
+
+        <section class="chart-card" aria-labelledby="titleVolumeTrend">
+            <div class="chart-header">
+                <div>
+                    <h2 id="titleVolumeTrend" class="chart-title">📊 Tendencia de Volumen Operado</h2>
+                    <p class="chart-subtitle">Evolución diaria del volumen consolidado (PYG) y cantidad de transacciones.</p>
+                </div>
+                <span class="status-pill" id="pillVolumeOps">{{ kpis.analyzed_count }} transacciones</span>
+            </div>
+            <div class="chart-wrap">
+                <canvas id="volumeTrendChart" aria-label="Gráfico de tendencia de volumen operado"></canvas>
+                <div id="emptyVolumeTrend" class="chart-empty">No hay operaciones registradas para el filtro seleccionado.</div>
+            </div>
+        </section>
+    </div>
+
+    <!-- Fila 2: Evolución Histórica de Cotizaciones y Spread -->
+    <section class="chart-card" aria-labelledby="titleRateEvolution">
+        <div class="chart-header">
+            <div>
+                <h2 id="titleRateEvolution" class="chart-title">💱 Evolución Histórica de Cotizaciones y Spread</h2>
+                <p class="chart-subtitle">Tasas de compra, venta y evolución del margen spread para el par <strong id="activeRatePairLabel">{{ filters.rate_pair|default:"USD/PYG" }}</strong>.</p>
+            </div>
+            <span class="status-pill" id="pillRatePoints">{{ rate_evolution|length }} registros históricos</span>
+        </div>
+        <div class="chart-wrap tall">
+            <canvas id="rateEvolutionChart" aria-label="Gráfico de evolución histórica de cotizaciones"></canvas>
+            <div id="emptyRateEvolution" class="chart-empty">No existen registros históricos de cotización para este par y rango temporal.</div>
+        </div>
+    </section>
+
+    <!-- Fila 3: Segmentos y Sucursales / Canales -->
+    <div class="charts-grid-2">
+        <section class="chart-card" aria-labelledby="titleSegmentChart">
+            <div class="chart-header">
+                <div>
+                    <h2 id="titleSegmentChart" class="chart-title">🏷️ Distribución de Utilidad por Segmento</h2>
+                    <p class="chart-subtitle">Contribución a la utilidad neta total entre Minorista, Mayorista, Corporativo y VIP.</p>
+                </div>
+            </div>
+            <div class="chart-wrap">
+                <canvas id="segmentProfitChart" aria-label="Gráfico de utilidad por segmento de cliente"></canvas>
+                <div id="emptySegmentChart" class="chart-empty">Sin utilidad acumulada por segmento en este filtro.</div>
+            </div>
+        </section>
+
+        <section class="chart-card" aria-labelledby="titleBranchChart">
+            <div class="chart-header">
+                <div>
+                    <h2 id="titleBranchChart" class="chart-title">🏦 Rentabilidad por Sucursal / Caja / Canal</h2>
+                    <p class="chart-subtitle">Comparativo de utilidad neta generada en ventanillas, kiosco y canal digital.</p>
+                </div>
+            </div>
+            <div class="chart-wrap">
+                <canvas id="branchProfitChart" aria-label="Gráfico de rentabilidad por sucursal y canal"></canvas>
+                <div id="emptyBranchChart" class="chart-empty">Sin actividad de sucursales o canales para mostrar.</div>
+            </div>
+        </section>
+    </div>
+</div>
+
+{{ initial_chart_data|json_script:"profit-dashboard-initial-data" }}
+
+<script>
+(function () {
+    const initialEl = document.getElementById('profit-dashboard-initial-data');
+    if (!initialEl) return;
+
+    const API_URL = "{% url 'transactions:api_analytics' %}";
+    const REPORT_BASE_URL = "{% url 'transactions:analytics_report' %}";
+    const EXPORT_CSV_BASE_URL = "{% url 'transactions:analytics_export_csv' %}";
+    const EXPORT_PDF_BASE_URL = "{% url 'transactions:analytics_export_pdf' %}";
+
+    const filterForm = document.getElementById('profitsFilterForm');
+    const loadingEl = document.getElementById('dashboardLoading');
+    const errorEl = document.getElementById('filterErrorAlert');
+
+    const periodEl = document.getElementById('id_period');
+    const desdeEl = document.getElementById('id_fecha_desde');
+    const hastaEl = document.getElementById('id_fecha_hasta');
+    const ratePairEl = document.getElementById('id_rate_pair');
+
+    const chartInstances = {
+        profitTrend: null,
+        volumeTrend: null,
+        rateEvolution: null,
+        segmentProfit: null,
+        branchProfit: null,
+    };
+
+    function formatNumberES(value, decimals) {
+        const num = Number(value) || 0;
+        const fixed = num.toFixed(decimals);
+        const parts = fixed.split('.');
+        const intFmt = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        if (decimals > 0 && parts[1] !== undefined) {
+            return `${intFmt},${parts[1]}`;
+        }
+        return intFmt;
+    }
+
+    function formatPYG(value) {
+        return `₲ ${formatNumberES(value, 0)}`;
+    }
+
+    function toggleEmpty(canvasId, emptyId, hasData) {
+        const canvas = document.getElementById(canvasId);
+        const empty = document.getElementById(emptyId);
+        if (canvas) canvas.style.display = hasData ? 'block' : 'none';
+        if (empty) empty.style.display = hasData ? 'none' : 'flex';
+    }
+
+    function destroyChart(key) {
+        if (chartInstances[key]) {
+            chartInstances[key].destroy();
+            chartInstances[key] = null;
+        }
+    }
+
+    function updateKpis(data) {
+        const k = data.kpis || {};
+        document.getElementById('kpiVolume').textContent = formatPYG(k.total_volume_pyg);
+        document.getElementById('kpiVolumeSub').textContent =
+            `${k.analyzed_count || 0} ops (${k.buy_count || 0} compra / ${k.sell_count || 0} venta)`;
+        document.getElementById('kpiSpread').textContent = formatPYG(k.total_spread_gain_pyg);
+        document.getElementById('kpiCommission').textContent = formatPYG(k.total_commission_pyg);
+        document.getElementById('kpiCommissionSub').textContent =
+            `Ticket promedio: ${formatPYG(k.avg_ticket_pyg)}`;
+        document.getElementById('kpiProfit').textContent = formatPYG(k.total_profit_pyg);
+        document.getElementById('kpiProfitSub').textContent =
+            `Margen neto: ${formatNumberES(k.profit_margin_pct, 2)}%`;
+
+        document.getElementById('pillProfitDays').textContent =
+            `${(data.daily_series || []).length} días con actividad`;
+        document.getElementById('pillVolumeOps').textContent =
+            `${k.analyzed_count || 0} transacciones`;
+        document.getElementById('pillRatePoints').textContent =
+            `${(data.rate_evolution || []).length} registros históricos`;
+
+        const activePair = (data.filters && data.filters.rate_pair) || 'USD/PYG';
+        document.getElementById('activeRatePairLabel').textContent = activePair;
+    }
+
+    function renderProfitTrendChart(dailySeries) {
+        destroyChart('profitTrend');
+        const hasData = Array.isArray(dailySeries) && dailySeries.length > 0;
+        toggleEmpty('profitTrendChart', 'emptyProfitTrend', hasData);
+        if (!hasData || typeof Chart === 'undefined') return;
+
+        const labels = dailySeries.map((d) => d.label);
+        const spreads = dailySeries.map((d) => d.spread_gain_pyg);
+        const comms = dailySeries.map((d) => d.commission_pyg);
+        const profits = dailySeries.map((d) => d.total_profit_pyg);
+
+        chartInstances.profitTrend = new Chart(document.getElementById('profitTrendChart'), {
+            type: 'bar',
+            data: {
+                labels,
+                datasets: [
+                    {
+                        label: 'Ganancia Spread (PYG)',
+                        data: spreads,
+                        backgroundColor: 'rgba(16, 185, 129, 0.7)',
+                        borderColor: '#10b981',
+                        borderWidth: 1,
+                        stack: 'utilidad',
+                        order: 2,
+                    },
+                    {
+                        label: 'Comisiones Segmento (PYG)',
+                        data: comms,
+                        backgroundColor: 'rgba(99, 102, 241, 0.72)',
+                        borderColor: '#6366f1',
+                        borderWidth: 1,
+                        stack: 'utilidad',
+                        order: 2,
+                    },
+                    {
+                        type: 'line',
+                        label: 'Utilidad Neta Total (PYG)',
+                        data: profits,
+                        borderColor: '#fbbf24',
+                        backgroundColor: 'rgba(251, 191, 36, 0.16)',
+                        borderWidth: 2.5,
+                        pointRadius: 3.5,
+                        tension: 0.28,
+                        order: 1,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { labels: { color: '#cbd5e1' } },
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx) => `${ctx.dataset.label}: ${formatPYG(ctx.parsed.y)}`,
+                        },
+                    },
+                },
+                scales: {
+                    x: { stacked: true, ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148,163,184,0.1)' } },
+                    y: {
+                        stacked: true,
+                        ticks: { color: '#94a3b8', callback: (v) => formatPYG(v) },
+                        grid: { color: 'rgba(148,163,184,0.1)' },
+                    },
+                },
+            },
+        });
+    }
+
+    function renderVolumeTrendChart(dailySeries) {
+        destroyChart('volumeTrend');
+        const hasData = Array.isArray(dailySeries) && dailySeries.length > 0;
+        toggleEmpty('volumeTrendChart', 'emptyVolumeTrend', hasData);
+        if (!hasData || typeof Chart === 'undefined') return;
+
+        const labels = dailySeries.map((d) => d.label);
+        const volumes = dailySeries.map((d) => d.volume_pyg);
+        const counts = dailySeries.map((d) => d.tx_count);
+
+        chartInstances.volumeTrend = new Chart(document.getElementById('volumeTrendChart'), {
+            type: 'line',
+            data: {
+                labels,
+                datasets: [
+                    {
+                        label: 'Volumen Operado (PYG)',
+                        data: volumes,
+                        borderColor: '#38bdf8',
+                        backgroundColor: 'rgba(56, 189, 248, 0.16)',
+                        fill: true,
+                        tension: 0.3,
+                        yAxisID: 'y',
+                    },
+                    {
+                        label: 'Cantidad de Operaciones',
+                        data: counts,
+                        borderColor: '#f472b6',
+                        backgroundColor: 'rgba(244, 114, 182, 0.25)',
+                        borderDash: [5, 4],
+                        tension: 0.25,
+                        yAxisID: 'y1',
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { labels: { color: '#cbd5e1' } },
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx) => {
+                                if (ctx.dataset.yAxisID === 'y') {
+                                    return `${ctx.dataset.label}: ${formatPYG(ctx.parsed.y)}`;
+                                }
+                                return `${ctx.dataset.label}: ${ctx.parsed.y} ops`;
+                            },
+                        },
+                    },
+                },
+                scales: {
+                    x: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148,163,184,0.1)' } },
+                    y: {
+                        position: 'left',
+                        ticks: { color: '#94a3b8', callback: (v) => formatPYG(v) },
+                        grid: { color: 'rgba(148,163,184,0.1)' },
+                    },
+                    y1: {
+                        position: 'right',
+                        beginAtZero: true,
+                        ticks: { color: '#f472b6', precision: 0 },
+                        grid: { drawOnChartArea: false },
+                    },
+                },
+            },
+        });
+    }
+
+    function renderRateEvolutionChart(rateEvolution) {
+        destroyChart('rateEvolution');
+        const hasData = Array.isArray(rateEvolution) && rateEvolution.length > 0;
+        toggleEmpty('rateEvolutionChart', 'emptyRateEvolution', hasData);
+        if (!hasData || typeof Chart === 'undefined') return;
+
+        const labels = rateEvolution.map((r) => r.date);
+        const buys = rateEvolution.map((r) => r.buy_rate);
+        const sells = rateEvolution.map((r) => r.sell_rate);
+        const spreads = rateEvolution.map((r) => r.spread);
+
+        chartInstances.rateEvolution = new Chart(document.getElementById('rateEvolutionChart'), {
+            type: 'line',
+            data: {
+                labels,
+                datasets: [
+                    {
+                        label: 'Tasa de Compra',
+                        data: buys,
+                        borderColor: '#34d399',
+                        backgroundColor: 'rgba(52, 211, 153, 0.10)',
+                        tension: 0.25,
+                        yAxisID: 'y',
+                    },
+                    {
+                        label: 'Tasa de Venta',
+                        data: sells,
+                        borderColor: '#fb7185',
+                        backgroundColor: 'rgba(251, 113, 133, 0.08)',
+                        tension: 0.25,
+                        yAxisID: 'y',
+                    },
+                    {
+                        label: 'Spread Cambiario',
+                        data: spreads,
+                        borderColor: '#fbbf24',
+                        backgroundColor: 'rgba(251, 191, 36, 0.14)',
+                        borderDash: [4, 4],
+                        fill: true,
+                        tension: 0.25,
+                        yAxisID: 'y1',
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: { legend: { labels: { color: '#cbd5e1' } } },
+                scales: {
+                    x: { ticks: { color: '#94a3b8', maxRotation: 0 }, grid: { color: 'rgba(148,163,184,0.1)' } },
+                    y: {
+                        position: 'left',
+                        ticks: { color: '#cbd5e1' },
+                        grid: { color: 'rgba(148,163,184,0.1)' },
+                    },
+                    y1: {
+                        position: 'right',
+                        beginAtZero: true,
+                        ticks: { color: '#fbbf24' },
+                        grid: { drawOnChartArea: false },
+                    },
+                },
+            },
+        });
+    }
+
+    function renderSegmentChart(bySegment) {
+        destroyChart('segmentProfit');
+        const activeRows = (bySegment || []).filter((s) => (s.total_profit_pyg || 0) > 0 || (s.tx_count || 0) > 0);
+        const hasData = activeRows.length > 0;
+        toggleEmpty('segmentProfitChart', 'emptySegmentChart', hasData);
+        if (!hasData || typeof Chart === 'undefined') return;
+
+        const colors = ['#38bdf8', '#818cf8', '#2dd4bf', '#fbbf24', '#f472b6'];
+        chartInstances.segmentProfit = new Chart(document.getElementById('segmentProfitChart'), {
+            type: 'doughnut',
+            data: {
+                labels: activeRows.map((s) => `${s.segment_label} (${s.tx_count} ops)`),
+                datasets: [
+                    {
+                        data: activeRows.map((s) => s.total_profit_pyg),
+                        backgroundColor: activeRows.map((_, i) => colors[i % colors.length]),
+                        borderColor: '#0f172a',
+                        borderWidth: 2,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: 'bottom', labels: { color: '#cbd5e1', padding: 14 } },
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx) => `${ctx.label}: ${formatPYG(ctx.parsed)}`,
+                        },
+                    },
+                },
+            },
+        });
+    }
+
+    function renderBranchChart(byBranch) {
+        destroyChart('branchProfit');
+        const rows = byBranch || [];
+        const hasData = rows.length > 0;
+        toggleEmpty('branchProfitChart', 'emptyBranchChart', hasData);
+        if (!hasData || typeof Chart === 'undefined') return;
+
+        chartInstances.branchProfit = new Chart(document.getElementById('branchProfitChart'), {
+            type: 'bar',
+            data: {
+                labels: rows.map((b) => `${b.branch_label} (${b.register_code})`),
+                datasets: [
+                    {
+                        label: 'Ganancia Spread (PYG)',
+                        data: rows.map((b) => b.spread_gain_pyg),
+                        backgroundColor: 'rgba(16, 185, 129, 0.78)',
+                        stack: 'branch',
+                    },
+                    {
+                        label: 'Comisiones (PYG)',
+                        data: rows.map((b) => b.commission_pyg),
+                        backgroundColor: 'rgba(251, 191, 36, 0.82)',
+                        stack: 'branch',
+                    },
+                ],
+            },
+            options: {
+                indexAxis: 'y',
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { labels: { color: '#cbd5e1' } },
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx) => `${ctx.dataset.label}: ${formatPYG(ctx.parsed.x)}`,
+                        },
+                    },
+                },
+                scales: {
+                    x: {
+                        stacked: true,
+                        ticks: { color: '#94a3b8', callback: (v) => formatPYG(v) },
+                        grid: { color: 'rgba(148,163,184,0.1)' },
+                    },
+                    y: {
+                        stacked: true,
+                        ticks: { color: '#cbd5e1' },
+                        grid: { color: 'rgba(148,163,184,0.1)' },
+                    },
+                },
+            },
+        });
+    }
+
+    function renderDashboard(data) {
+        updateKpis(data);
+        renderProfitTrendChart(data.daily_series || []);
+        renderVolumeTrendChart(data.daily_series || []);
+        renderRateEvolutionChart(data.rate_evolution || []);
+        renderSegmentChart(data.by_segment || []);
+        renderBranchChart(data.by_branch || []);
+    }
+
+    function syncActionUrls(queryStr) {
+        const suffix = queryStr ? `?${queryStr}` : '';
+        document.getElementById('detailReportLink').setAttribute('href', `${REPORT_BASE_URL}${suffix}`);
+        document.getElementById('exportCsvBtn').setAttribute('href', `${EXPORT_CSV_BASE_URL}${suffix}`);
+        document.getElementById('exportPdfBtn').setAttribute('href', `${EXPORT_PDF_BASE_URL}${suffix}`);
+    }
+
+    async function refreshFromServer() {
+        const params = new URLSearchParams(new FormData(filterForm));
+        const cleaned = new URLSearchParams();
+        for (const [k, v] of params.entries()) {
+            if (v !== '' && k !== 'custom') cleaned.append(k, v);
+        }
+        const qs = cleaned.toString();
+        syncActionUrls(qs);
+
+        if (window.history && window.history.replaceState) {
+            const targetUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+            window.history.replaceState(null, '', targetUrl);
+        }
+
+        loadingEl.classList.add('is-visible');
+        errorEl.style.display = 'none';
+        try {
+            const resp = await fetch(`${API_URL}${qs ? '?' + qs : ''}`, {
+                headers: { 'Accept': 'application/json' },
+                credentials: 'same-origin',
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.success) {
+                throw new Error(data.error || 'No se pudo actualizar el tablero analítico.');
+            }
+            if (data.filters && data.filters.rate_pair && ratePairEl) {
+                ratePairEl.value = data.filters.rate_pair;
+            }
+            renderDashboard(data);
+        } catch (err) {
+            errorEl.textContent = err.message || 'Error al cargar los datos del tablero.';
+            errorEl.style.display = 'block';
+        } finally {
+            loadingEl.classList.remove('is-visible');
+        }
+    }
+
+    if (periodEl) {
+        periodEl.addEventListener('change', () => {
+            if (periodEl.value !== 'custom') {
+                if (desdeEl) desdeEl.value = '';
+                if (hastaEl) hastaEl.value = '';
+            }
+            refreshFromServer();
+        });
+    }
+
+    filterForm.querySelectorAll('select:not(#id_period)').forEach((sel) => {
+        sel.addEventListener('change', refreshFromServer);
+    });
+
+    filterForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        refreshFromServer();
+    });
+
+    const initialData = JSON.parse(initialEl.textContent);
+    renderDashboard(initialData);
+})();
+</script>
+{% endblock %}
