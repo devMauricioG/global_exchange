@@ -406,13 +406,12 @@ class CashShift(models.Model):
         has_discrepancy = False
 
         normalized_counted: Dict[str, str] = {}
-        all_currencies = set(expected.keys()).union(
-            {k.upper() for k in counted_balances.keys()}
-        )
+        counted_by_code = {k.upper(): v for k, v in counted_balances.items()}
+        all_currencies = set(expected.keys()).union(counted_by_code.keys())
 
         for code in sorted(all_currencies):
             exp_val = Decimal(expected.get(code, '0.0000'))
-            cnt_val = Decimal(str(counted_balances.get(code, '0.0000')))
+            cnt_val = Decimal(str(counted_by_code.get(code, '0.0000')))
             diff = cnt_val - exp_val
 
             normalized_counted[code] = f"{cnt_val:.4f}"
