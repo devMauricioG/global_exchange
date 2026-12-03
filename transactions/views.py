@@ -861,3 +861,25 @@ class TransactionAnalyticsApiView(View):
 
         report = TransactionAnalyticsService.get_analytics_report(request.GET)
         return JsonResponse(TransactionAnalyticsService.serialize_report_json(report))
+
+
+# ==============================================================================
+# TABLERO INTERACTIVO DE GANANCIAS Y EVOLUCIÓN DE TASAS (SCRUM-152)
+# ==============================================================================
+
+class ProfitDashboardView(RoleRequiredMixin, TemplateView):
+    """
+    Tablero gerencial interactivo con gráficos Chart.js responsivos de tendencias
+    de volumen operado, márgenes de spread, comisiones, utilidades netas y evolución
+    histórica de cotizaciones (SCRUM-152).
+    """
+    allowed_roles = ('admin', 'operator')
+    template_name = 'transactions/dashboard_profits.html'
+
+    def get_context_data(self, **kwargs) -> Dict[str, Any]:
+        context = super().get_context_data(**kwargs)
+        report = TransactionAnalyticsService.get_analytics_report(self.request.GET)
+        context.update(report)
+        context['initial_chart_data'] = TransactionAnalyticsService.serialize_report_json(report)
+        context['query_string'] = self.request.GET.urlencode()
+        return context

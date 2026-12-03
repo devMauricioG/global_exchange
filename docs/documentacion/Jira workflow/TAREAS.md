@@ -178,7 +178,7 @@ TAREAS
 
 *SCRUM-151: Módulo de reportes analíticos de transacciones y rentabilidad cambiaria.*Descripción: Desarrollar en apps/transactions/ las vistas y consultas agregadas para calcular el volumen operado, margen de spread obtenido y comisiones por segmento con filtros temporales. *Principal: SCRUM-134.*Sprint: SCRUM Sprint 6. *Asignado a: Mauricio González.*Bloquea: SCRUM-152.*Estado: Finalizado.
 
-*SCRUM-152: Tablero interactivo de control de ganancias y evolución de tasas.*Descripción: Diseñar en frontend (templates/transactions/dashboard_profits.html) el dashboard con gráficos de tendencias de volumen y utilidades netas integrando Chart.js responsivo. *Principal: SCRUM-134.*Sprint: SCRUM Sprint 6. *Asignado a: Mauricio González.*Bloquea: SCRUM-154.*Estado: Por Hacer.
+*SCRUM-152: Tablero interactivo de control de ganancias y evolución de tasas.*Descripción: Diseñar en frontend (templates/transactions/dashboard_profits.html) el dashboard con gráficos de tendencias de volumen y utilidades netas integrando Chart.js responsivo. *Principal: SCRUM-134.*Sprint: SCRUM Sprint 6. *Asignado a: Mauricio González.*Bloquea: SCRUM-154.*Estado: Finalizado.
 
 *SCRUM-153: Suite de pruebas unitarias automatizadas con mocks para el Sprint 6.*Descripción: Elaborar tests unitarios para los nuevos flujos de apertura de turnos con ajustes, arqueo manual/ciego, validación de caja en Kiosko y cálculo de ganancias. *Principal: SCRUM-135.*Sprint: SCRUM Sprint 6. *Asignado a: Pablo Elizeche.*Bloquea: SCRUM-154.*Estado: Por Hacer.
 
