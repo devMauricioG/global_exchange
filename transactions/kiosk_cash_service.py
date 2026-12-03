@@ -7,7 +7,7 @@ Simula y controla:
 3. Generación de comprobantes de caja con sellos de trazabilidad criptográfica SHA-256 y código QR.
 """
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import logging
@@ -191,7 +191,7 @@ class KioskCashService:
             for item in bills:
                 try:
                     val = int(Decimal(str(item)))
-                except (ValueError, TypeError):
+                except (ValueError, TypeError, InvalidOperation):
                     raise InvalidBillDenominationError(f"Valor de billete corrupto o ilegible: {item}")
 
                 if val not in allowed:
@@ -205,7 +205,7 @@ class KioskCashService:
                 try:
                     val = int(Decimal(str(k)))
                     count = int(qty)
-                except (ValueError, TypeError):
+                except (ValueError, TypeError, InvalidOperation):
                     raise InvalidBillDenominationError(f"Entrada inválida en billete o cantidad: {k}={qty}")
 
                 if count <= 0:

@@ -26,3 +26,20 @@ python manage.py seed_data
 | **`cliente_mayorista`** | Cliente | Mayorista (MAY) | Operaciones mayoristas comerciales. |
 
 Consulte el documento completo para los flujos paso a paso de cada módulo.
+
+### Pruebas Unitarias Automatizadas con Mocks (SCRUM-153)
+
+Suites aisladas (`SimpleTestCase`, sin base de datos: cualquier consulta real al ORM hace fallar el test) para los flujos del Sprint 6:
+
+| Archivo | Flujo cubierto |
+|---|---|
+| `apps/cash/tests/test_scrum_153_shift_opening_mocks.py` | Apertura de turnos y ajustes automáticos contra el turno previo (SCRUM-139). |
+| `apps/cash/tests/test_scrum_153_blind_count_mocks.py` | Arqueo manual/ciego, cierre y conciliación de turno (SCRUM-140). |
+| `transactions/tests/test_scrum_153_kiosk_cash_validation_mocks.py` | Validación de saldo, denominaciones y turno abierto en Kiosko (SCRUM-137). |
+| `transactions/tests/test_scrum_153_profit_calculation_mocks.py` | Cálculo de ganancias por spread y comisión, normalización a PYG (SCRUM-151). |
+
+Utilidades compartidas en `config/test_mocks.py` (`NoDbAtomicMixin`, `queryset_mock`, `fake_currency`).
+
+```bash
+python manage.py test apps.cash.tests.test_scrum_153_shift_opening_mocks apps.cash.tests.test_scrum_153_blind_count_mocks transactions.tests.test_scrum_153_kiosk_cash_validation_mocks transactions.tests.test_scrum_153_profit_calculation_mocks
+```
