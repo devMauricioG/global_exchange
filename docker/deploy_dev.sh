@@ -2,6 +2,13 @@
 # Despliegue reproducible de desarrollo (SCRUM-148).
 set -euo pipefail
 
+SKIP_SEED=false
+if [ "${1:-}" = "--skip-seed" ]; then
+  SKIP_SEED=true
+  shift
+fi
+[ "$#" -eq 0 ] || { echo "Uso: $0 [--skip-seed]" >&2; exit 1; }
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
@@ -55,9 +62,14 @@ echo '==> Construyendo e iniciando servicios de desarrollo'
 "${COMPOSE[@]}" up -d --build
 for service in db mailpit keycloak web; do wait_for_container "$service"; done
 
-echo '==> Aplicando migraciones y cargando datos demo'
+echo '==> Aplicando migraciones'
 "${COMPOSE[@]}" exec -T web python manage.py migrate --noinput
-"${COMPOSE[@]}" exec -T web python manage.py seed_data
+if [ "$SKIP_SEED" = true ]; then
+  echo '==> Se omitió la carga de datos demo (--skip-seed)'
+else
+  echo '==> Cargando datos demo'
+  "${COMPOSE[@]}" exec -T web python manage.py seed_data
+fi
 
 echo '==> Verificando disponibilidad operativa'
 "${COMPOSE[@]}" exec -T db pg_isready -U "${DB_USER:-postgres}" -d "${DB_NAME:-global_exchange_db}"
