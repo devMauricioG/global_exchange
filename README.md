@@ -2,6 +2,8 @@
 
 Plataforma de gestión de transacciones. Este repositorio contiene el servicio backend construido en **Django**, integrado con autenticación vía **Keycloak** y persistencia de datos en **PostgreSQL** mediante **Docker Compose**.
 
+📘 **Manual de Usuario** (roles, permisos y flujos por módulo): [docs/documentacion/MANUAL_DE_USUARIO.md](docs/documentacion/MANUAL_DE_USUARIO.md)
+
 ---
 
 ## 📋 Prerrequisitos del Sistema
