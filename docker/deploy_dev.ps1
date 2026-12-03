@@ -1,6 +1,7 @@
 # Despliegue reproducible de desarrollo (SCRUM-148).
 [CmdletBinding()]
 param(
+    [switch]$SkipSeed,
     [ValidateRange(1, 300)]
     [int]$HealthcheckAttempts = 30,
     [ValidateRange(1, 60)]
@@ -65,9 +66,14 @@ Write-Host '==> Construyendo e iniciando servicios de desarrollo'
 Invoke-Compose -Arguments @('up', '-d', '--build')
 foreach ($service in 'db', 'mailpit', 'keycloak', 'web') { Wait-ServiceContainer $service }
 
-Write-Host '==> Aplicando migraciones y cargando datos demo'
+Write-Host '==> Aplicando migraciones'
 Invoke-Compose -Arguments @('exec', '-T', 'web', 'python', 'manage.py', 'migrate', '--noinput')
-Invoke-Compose -Arguments @('exec', '-T', 'web', 'python', 'manage.py', 'seed_data')
+if ($SkipSeed) {
+    Write-Host '==> Se omitió la carga de datos demo (-SkipSeed)'
+} else {
+    Write-Host '==> Cargando datos demo'
+    Invoke-Compose -Arguments @('exec', '-T', 'web', 'python', 'manage.py', 'seed_data')
+}
 
 Write-Host '==> Verificando disponibilidad operativa'
 Invoke-Compose -Arguments @('exec', '-T', 'db', 'pg_isready', '-U', $DbUser, '-d', $DbName)

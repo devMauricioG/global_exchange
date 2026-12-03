@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$EnvFile = '.env.prod',
+    [switch]$SkipSeed,
     [ValidateRange(1, 300)]
     [int]$HealthcheckAttempts = 30,
     [ValidateRange(1, 60)]
@@ -79,9 +80,14 @@ Write-Host '==> Construyendo e iniciando servicios de producción'
 Invoke-Compose -Arguments @('up', '-d', '--build')
 foreach ($service in 'db', 'mailpit', 'keycloak', 'web') { Wait-ServiceContainer $service }
 
-Write-Host '==> Aplicando migraciones y catálogos operativos seguros'
+Write-Host '==> Aplicando migraciones'
 Invoke-Compose -Arguments @('exec', '-T', 'web', 'python', 'manage.py', 'migrate', '--noinput')
-Invoke-Compose -Arguments @('exec', '-T', 'web', 'python', 'manage.py', 'seed_operational_data')
+if ($SkipSeed) {
+    Write-Host '==> Se omitió la carga de catálogos operativos (-SkipSeed)'
+} else {
+    Write-Host '==> Cargando catálogos operativos seguros'
+    Invoke-Compose -Arguments @('exec', '-T', 'web', 'python', 'manage.py', 'seed_operational_data')
+}
 
 Write-Host '==> Verificando disponibilidad operativa'
 Invoke-Compose -Arguments @('exec', '-T', 'db', 'pg_isready', '-U', $env:DB_USER, '-d', $env:DB_NAME)

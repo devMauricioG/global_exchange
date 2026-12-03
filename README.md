@@ -70,6 +70,9 @@ datos y validación operativa de Django, PostgreSQL, Keycloak y Mailpit.
 # Desarrollo en Linux, macOS o Git Bash
 ./docker/deploy_dev.sh
 
+# Desarrollo sin cargar seeds (antes de un restore)
+./docker/deploy_dev.sh --skip-seed
+
 # Producción (requiere .env.prod basado en .env.prod.example)
 ./docker/deploy_prod.sh
 ```
@@ -78,6 +81,33 @@ Los entornos de desarrollo y producción comparten los puertos locales 8000,
 5432, 8080, 8025 y 1025; ejecute solo uno a la vez. Para cambiar de entorno,
 detenga el activo con `docker compose down` o
 `docker compose -f docker-compose.prod.yml down`, según corresponda.
+
+### Backup y restore de datos (SCRUM-149)
+
+Los respaldos incluyen las dos bases de PostgreSQL: la de Django y la de
+Keycloak. Se generan localmente en `docker/backups/<fecha-hora>/` y esa carpeta
+no se versiona en Git; compártela por un medio seguro cuando otro integrante
+necesite clonar el ambiente.
+
+```powershell
+# Crear un respaldo (Windows PowerShell)
+.\docker\backup_db.ps1
+
+# Levantar el ambiente sin seeds y restaurar una copia recibida
+.\docker\deploy_dev.ps1 -SkipSeed
+.\docker\restore_db.ps1 -BackupDirectory .\docker\backups\20261202-120000
+```
+
+```bash
+# Linux, macOS o Git Bash
+./docker/backup_db.sh
+./docker/deploy_dev.sh --skip-seed
+./docker/restore_db.sh ./docker/backups/20261202-120000
+```
+
+`restore_db` solicita confirmar con `RESTORE`, detiene temporalmente Django y
+Keycloak, reemplaza ambas bases y vuelve a iniciar los servicios. No ejecute
+`seed_data` después del restore: el respaldo ya contiene el estado completo.
 
 ### 5. Aplicar las migraciones de la base de datos
 Una vez que los contenedores estén activos y la base de datos esté saludable, corre las migraciones de Django:

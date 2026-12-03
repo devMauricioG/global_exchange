@@ -38,3 +38,6 @@ docs/sphinx/build/
 htmlcov/
 *.cover
 .pytest_cache/
+
+# Respaldos locales de PostgreSQL generados por docker/backup_db.*
+/docker/backups/
