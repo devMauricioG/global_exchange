@@ -804,3 +804,14 @@ consigna. Cada integrante agrega su propia entrada al usar una IA.
     - Agregadas **4 pruebas automatizadas** en `transactions/tests/test_scrum_151_analytics.py`.
     - Suite global completa: **770/770 tests OK** y compilación Sphinx HTML con `transactions.analytics` exitosa.
     - Documentación técnica en `docs/documentacion/SCRUM-151.md` y actualización de `RESOLUCION_TAREAS_IA.md` y `TAREAS.md`.
+
+---
+
+## Felipe Rivas — 03/12/2026 — Codex
+
+**Contexto:** Sprint 6 — Informe Final del Proyecto y compilación Sphinx (SCRUM-154)
+
+**Resumen:**
+- Elaboré el borrador formal del Informe Final en `docs/documentacion/Proyecto/EQUIPO_08_A_INF_01.md`, preparado para incorporar la carátula institucional y exportarse a PDF. El documento cubre las secciones solicitadas por la guía: introducción, perfiles del equipo, proceso, oportunidades de mejora, lecciones aprendidas, experiencias relevantes, contraste con los requerimientos de IS1 y conclusiones.
+- Fundamenté el proceso en Scrum, Jira y Git Flow a partir de las evidencias disponibles en el repositorio: ramas de funcionalidades, `develop`, hotfixes, documentación de tareas y pruebas.
+- Corregí el docstring de `apps/cash/forms.py` para eliminar una advertencia de reStructuredText durante la generación con Sphinx.

@@ -1,11 +1,10 @@
 """
 Formularios para la gestión de Cajas, Turnos y Arqueo Ciego de Efectivo (apps.cash.forms).
 
-Provee validaciones rigurosas y campos especializados para:
-- :class:`CashShiftOpenForm`: Apertura formal de turno presencial con declaración de fondo inicial por divisa
-  y desglose de billetes, con validación de descuadre contra turno previo (SCRUM-139).
-- :class:`CashMovementForm`: Registro de movimientos manuales de caja (dotaciones, remesas y ajustes).
-- :class:`BlindReconciliationForm`: Arqueo ciego de cierre físico con ingreso de billetes sin sesgo contable.
+Incluye :class:`CashShiftOpenForm` para la apertura de turnos con fondos por
+divisa y desglose de billetes; :class:`CashMovementForm` para movimientos
+manuales; y :class:`BlindReconciliationForm` para el arqueo ciego de cierre.
+Los formularios validan el descuadre contra el turno previo (SCRUM-139).
 """
 
 from decimal import Decimal
