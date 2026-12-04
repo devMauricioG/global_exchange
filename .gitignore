@@ -5,6 +5,7 @@ env/
 
 # Variables de entorno y credenciales
 .env
+.env.prod
 
 # Cache de Python y archivos compilados
 __pycache__/
@@ -23,6 +24,12 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
+# Media y archivos subidos en desarrollo/tests
+/media/
+/invoicing/
+
+
+
 # Documentacion Sphinx
 docs/sphinx/build/
 
@@ -32,3 +39,6 @@ docs/sphinx/build/
 htmlcov/
 *.cover
 .pytest_cache/
+
+# Respaldos locales de PostgreSQL generados por docker/backup_db.*
+/docker/backups/

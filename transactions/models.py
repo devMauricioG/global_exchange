@@ -387,3 +387,515 @@ class Transaction(models.Model):
             self.observaciones = f"{obs}\n[Cancelación] {motivo}".strip()
         if save:
             self.save(update_fields=['estado', 'observaciones', 'updated_at'])
+
+    @property
+    def kude(self):
+        """
+        Retorna la factura electrónica (KuDE) asociada a la transacción, si existe.
+        """
+        return getattr(self, 'factura_electronica', None)
+
+    @property
+    def has_kude(self) -> bool:
+        """
+        Indica si la transacción cuenta con un documento tributario electrónico (KuDE) emitido.
+        """
+        return hasattr(self, 'factura_electronica') and self.factura_electronica is not None
+
+
+class ElectronicInvoice(models.Model):
+    """
+    Modelo representativo del Documento Tributario Electrónico (DTE) y su representación gráfica KuDE.
+
+    Satisface los requerimientos técnicos y fiscales del Sistema Integrado de Facturación
+    Electrónica Nacional (SIFEN / e-Kuatia) de la Dirección Nacional de Ingresos Tributarios (DNIT)
+    de Paraguay (SCRUM-121).
+
+    :ivar id: Identificador numérico auto-incremental (PK).
+    :vartype id: int
+    :ivar transaction: Transacción cambiaria liquidada asociada a esta factura electrónica.
+    :vartype transaction: transactions.models.Transaction
+    :ivar cdc: Código de Control / Clave de Acceso de 44 dígitos numéricos según estándar SIFEN.
+    :vartype cdc: str
+    :ivar timbrado: Número de timbrado fiscal otorgado por la DNIT (8 dígitos).
+    :vartype timbrado: str
+    :ivar numero_factura: Número legal de factura con formato Establecimiento-Punto-Secuencia (ej. 001-001-0000001).
+    :vartype numero_factura: str
+    :ivar fecha_emision: Fecha y hora exacta de emisión y firma del documento.
+    :vartype fecha_emision: datetime.datetime
+    :ivar estado: Estado de autorización en SIFEN ('EMITIDO', 'APROBADO', 'RECHAZADO').
+    :vartype estado: str
+    :ivar xml_firmado: Contenido íntegro del XML firmado digitalmente (formato e-Kuatia).
+    :vartype xml_firmado: str
+    :ivar qr_data: Parámetros y URL para validación mediante código QR oficial de la DNIT.
+    :vartype qr_data: str
+    :ivar protocolo_autorizacion: Número de protocolo asignado tras la aprobación en el receptor SIFEN.
+    :vartype protocolo_autorizacion: str
+    :ivar created_at: Marca temporal de creación del registro.
+    :vartype created_at: datetime.datetime
+    :ivar updated_at: Marca temporal de la última actualización.
+    :vartype updated_at: datetime.datetime
+    """
+
+    class EstadoSifen(models.TextChoices):
+        """
+        Estados de la factura electrónica en el flujo de autorización SIFEN.
+        """
+        EMITIDO = 'EMITIDO', 'Emitido'
+        APROBADO = 'APROBADO', 'Aprobado / Autorizado'
+        RECHAZADO = 'RECHAZADO', 'Rechazado'
+        CANCELADO = 'CANCELADO', 'Cancelado / Anulado'
+        CONTINGENCIA = 'CONTINGENCIA', 'En Contingencia'
+
+    transaction = models.OneToOneField(
+        Transaction,
+        on_delete=models.CASCADE,
+        related_name='factura_electronica',
+        verbose_name='Transacción Asociada',
+        help_text='Transacción cambiaria vinculada a este documento tributario electrónico.',
+    )
+    cdc = models.CharField(
+        max_length=44,
+        unique=True,
+        db_index=True,
+        verbose_name='Código de Control (CDC)',
+        help_text='Clave de Acceso única de 44 dígitos numéricos para consulta oficial en SIFEN.',
+    )
+    timbrado = models.CharField(
+        max_length=8,
+        default='12548963',
+        verbose_name='Número de Timbrado',
+        help_text='Número de timbrado fiscal vigente otorgado por la DNIT.',
+    )
+    numero_factura = models.CharField(
+        max_length=20,
+        db_index=True,
+        verbose_name='Número de Factura Electrónica',
+        help_text='Formato legal oficial: 001-001-0000001 (Establecimiento-PuntoExpedición-Secuencia).',
+    )
+    fecha_emision = models.DateTimeField(
+        default=timezone.now,
+        db_index=True,
+        verbose_name='Fecha y Hora de Emisión',
+        help_text='Fecha y hora formal de emisión tributaria.',
+    )
+    estado = models.CharField(
+        max_length=15,
+        choices=EstadoSifen.choices,
+        default=EstadoSifen.APROBADO,
+        db_index=True,
+        verbose_name='Estado en SIFEN',
+        help_text='Estado de recepción y autorización en el Sistema Integrado de Facturación Electrónica.',
+    )
+    xml_firmado = models.TextField(
+        blank=True,
+        verbose_name='XML Firmado (e-Kuatia)',
+        help_text='Estructura canónica del Documento Electrónico con firma digital XML-DSig.',
+    )
+    qr_data = models.TextField(
+        blank=True,
+        verbose_name='Cadena de Verificación QR',
+        help_text='URL y parámetros oficiales para consulta pública y lectura QR en portal SET/DNIT.',
+    )
+    protocolo_autorizacion = models.CharField(
+        max_length=50,
+        blank=True,
+        verbose_name='Protocolo de Autorización SIFEN',
+        help_text='Identificador de transacción y protocolo emitido por el webservice de la DNIT.',
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name='Fecha de Registro',
+    )
+    updated_at = models.DateTimeField(
+        auto_now=True,
+        verbose_name='Última Actualización',
+    )
+
+    class Meta:
+        verbose_name = 'Factura Electrónica (KuDE)'
+        verbose_name_plural = 'Facturas Electrónicas (KuDE)'
+        ordering = ['-fecha_emision']
+        indexes = [
+            models.Index(fields=['cdc']),
+            models.Index(fields=['numero_factura']),
+            models.Index(fields=['estado', '-fecha_emision']),
+        ]
+
+    def __str__(self) -> str:
+        return f'KuDE {self.numero_factura} (CDC: {self.cdc[:8]}...) [{self.get_estado_display()}]'
+
+    @property
+    def cdc_formatted(self) -> str:
+        """
+        Formatea el CDC de 44 dígitos en 11 bloques de 4 dígitos separados por guiones.
+        """
+        if not self.cdc or len(self.cdc) != 44:
+            return self.cdc or ''
+        return '-'.join(self.cdc[i:i + 4] for i in range(0, 44, 4))
+
+    @property
+    def is_aprobado(self) -> bool:
+        """
+        Indica si el documento electrónico se encuentra aprobado y autorizado ante SIFEN.
+        """
+        return self.estado == self.EstadoSifen.APROBADO
+
+
+class FacturaSeguraConfig(models.Model):
+    """
+    Configuración del cliente PAC FacturaSegura y Protocolo de Cuota con Reserva Blindada (SCRUM-122).
+
+    Administra las credenciales de conexión con el proveedor autorizado de facturación electrónica
+    (SIFEN / e-Kuatia) y garantiza que 10 consultas / emisiones queden estrictamente reservadas y blindadas
+    para pruebas automatizadas y QA, bloqueando operaciones comerciales ordinarias ante agotamiento.
+    """
+
+    class Environment(models.TextChoices):
+        SANDBOX = 'SANDBOX', 'Ambiente Sandbox / Pruebas'
+        PRODUCTION = 'PRODUCTION', 'Ambiente Producción'
+
+    api_key = models.CharField(
+        max_length=150,
+        default='fs_live_sec_key_demo',
+        verbose_name='Clave API FacturaSegura',
+        help_text='Token o API Key provisto por FacturaSegura PAC.',
+    )
+    api_url = models.CharField(
+        max_length=255,
+        default='https://api.facturasegura.com.py/v1',
+        verbose_name='URL del PAC',
+        help_text='Endpoint base del servicio de facturación electrónica.',
+    )
+    client_id = models.CharField(
+        max_length=100,
+        default='global-exchange-pac',
+        verbose_name='ID de Cliente PAC',
+    )
+    environment = models.CharField(
+        max_length=20,
+        choices=Environment.choices,
+        default=Environment.SANDBOX,
+        verbose_name='Ambiente Operativo',
+    )
+    total_quota = models.PositiveIntegerField(
+        default=1000,
+        verbose_name='Cuota Total Asignada',
+        help_text='Cantidad total de llamadas/facturas contratadas para el período.',
+    )
+    used_quota = models.PositiveIntegerField(
+        default=0,
+        verbose_name='Cuota Operativa Consumida',
+        help_text='Cantidad de documentos emitidos en operación ordinaria.',
+    )
+    test_quota_reserved = models.PositiveIntegerField(
+        default=10,
+        verbose_name='Reserva Blindada de Pruebas',
+        help_text='Cantidad de consultas/emisiones protegidas e inalterables para pruebas y QA.',
+    )
+    test_quota_used = models.PositiveIntegerField(
+        default=0,
+        verbose_name='Cuota de Pruebas Consumida',
+        help_text='Llamadas de prueba realizadas sobre la reserva blindada.',
+    )
+    is_active = models.BooleanField(
+        default=True,
+        verbose_name='Activo',
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name='Fecha de Registro',
+    )
+    updated_at = models.DateTimeField(
+        auto_now=True,
+        verbose_name='Última Actualización',
+    )
+
+    class Meta:
+        verbose_name = 'Configuración FacturaSegura'
+        verbose_name_plural = 'Configuraciones FacturaSegura'
+
+    def __str__(self) -> str:
+        return f'FacturaSegura [{self.environment}] (Cuota Disp: {self.operational_quota_available}, Blindada Test: {self.test_quota_available})'
+
+    @property
+    def operational_quota_available(self) -> int:
+        """
+        Retorna la cuota restante disponible para operaciones comerciales ordinarias.
+        Protege estrictamente la reserva blindada de pruebas (test_quota_reserved).
+        """
+        disponible = self.total_quota - self.used_quota - self.test_quota_reserved
+        return max(0, disponible)
+
+    @property
+    def test_quota_available(self) -> int:
+        """
+        Retorna la cuota restante de la reserva blindada de 10 pruebas.
+        """
+        return max(0, self.test_quota_reserved - self.test_quota_used)
+
+    @property
+    def is_operational_quota_exhausted(self) -> bool:
+        """
+        Indica si la cuota operativa se ha agotado (alcanzando el límite de la reserva blindada).
+        """
+        return self.operational_quota_available == 0
+
+    @property
+    def is_test_quota_exhausted(self) -> bool:
+        """
+        Indica si las 10 pruebas blindadas fueron completamente consumidas.
+        """
+        return self.test_quota_available == 0
+
+    def consume_quota(self, is_test: bool = False) -> int:
+        """
+        Ejecuta el protocolo de consumo de cuota asegurando la reserva blindada de 10 pruebas.
+
+        :param is_test: Indica si la llamada proviene de la suite de pruebas/QA.
+        :raises QuotaShieldExhaustedError: Si se intenta operar habiendo consumido el saldo operativo.
+        :raises TestQuotaExhaustedError: Si se agotan las 10 pruebas blindadas.
+        :return: Cuota restante disponible para la categoría invocada.
+        """
+        from .facturasegura_client import QuotaShieldExhaustedError, TestQuotaExhaustedError
+
+        if not is_test:
+            if self.operational_quota_available <= 0:
+                raise QuotaShieldExhaustedError(
+                    f"Cuota operativa agotada (Total: {self.total_quota}, Usadas: {self.used_quota}). "
+                    f"Las {self.test_quota_reserved} consultas restantes están blindadas exclusivamente para pruebas de integración y QA."
+                )
+            self.used_quota += 1
+            self.save(update_fields=['used_quota', 'updated_at'])
+            return self.operational_quota_available
+        else:
+            if self.test_quota_available <= 0:
+                raise TestQuotaExhaustedError(
+                    f"Reserva blindada de {self.test_quota_reserved} pruebas agotada ({self.test_quota_used}/{self.test_quota_reserved} consumidas)."
+                )
+            self.test_quota_used += 1
+            self.save(update_fields=['test_quota_used', 'updated_at'])
+            return self.test_quota_available
+
+    def replenish_quota(self, amount: int = 100) -> None:
+        """Incrementa la cuota total disponible."""
+        self.total_quota += amount
+        self.save(update_fields=['total_quota', 'updated_at'])
+
+    def reset_test_quota(self) -> None:
+        """Restablece el contador de la reserva blindada de 10 pruebas."""
+        self.test_quota_used = 0
+        self.save(update_fields=['test_quota_used', 'updated_at'])
+
+    @classmethod
+    def get_config(cls) -> 'FacturaSeguraConfig':
+        """Obtiene o inicializa la configuración activa del PAC."""
+        config, _ = cls.objects.get_or_create(
+            id=1,
+            defaults={
+                'total_quota': 1000,
+                'used_quota': 0,
+                'test_quota_reserved': 10,
+                'test_quota_used': 0,
+            }
+        )
+        return config
+
+
+class KioskTotem(models.Model):
+    """
+    Terminal de autoservicio físico (Tótem / Kiosco) para operaciones cambiarias en efectivo (SCRUM-122).
+    """
+
+    class Estado(models.TextChoices):
+        ONLINE = 'ONLINE', 'En Línea'
+        OFFLINE = 'OFFLINE', 'Fuera de Servicio'
+        MAINTENANCE = 'MAINTENANCE', 'En Mantenimiento'
+        LOW_CASH = 'LOW_CASH', 'Bajo Saldo en Efectivo'
+
+    codigo = models.CharField(
+        max_length=50,
+        unique=True,
+        default='TOTEM-01',
+        verbose_name='Código de Terminal',
+        help_text='Identificador único del hardware del kiosco (ej. TOTEM-01).',
+    )
+    nombre = models.CharField(
+        max_length=100,
+        default='Tótem Sucursal Central',
+        verbose_name='Nombre Descriptivo',
+    )
+    ubicacion = models.CharField(
+        max_length=200,
+        default='Casa Central - Hall de Atención',
+        verbose_name='Ubicación Física',
+    )
+    estado = models.CharField(
+        max_length=20,
+        choices=Estado.choices,
+        default=Estado.ONLINE,
+        verbose_name='Estado Operativo',
+    )
+    ip_address = models.GenericIPAddressField(
+        default='192.168.1.100',
+        verbose_name='Dirección IP de la Terminal',
+    )
+    activo = models.BooleanField(
+        default=True,
+        verbose_name='Habilitado',
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name='Fecha de Alta',
+    )
+    updated_at = models.DateTimeField(
+        auto_now=True,
+        verbose_name='Última Actualización',
+    )
+
+    class Meta:
+        verbose_name = 'Tótem / Terminal Kiosco'
+        verbose_name_plural = 'Tótems / Terminales Kiosco'
+        ordering = ['codigo']
+
+    def __str__(self) -> str:
+        return f'{self.codigo} - {self.nombre} ({self.get_estado_display()})'
+
+    def get_total_balance(self, currency_code: str) -> Decimal:
+        """Calcula el saldo total en efectivo disponible en los casetes para la moneda indicada."""
+        return sum(
+            vault.saldo for vault in self.vaults.filter(currency__code=currency_code)
+        )
+
+
+class KioskCashVault(models.Model):
+    """
+    Casete / Depósito de Billetes por denominación individual en la terminal Kiosco (SCRUM-122).
+    """
+
+    totem = models.ForeignKey(
+        KioskTotem,
+        on_delete=models.CASCADE,
+        related_name='vaults',
+        verbose_name='Tótem Asignado',
+    )
+    currency = models.ForeignKey(
+        'rates.Currency',
+        on_delete=models.PROTECT,
+        related_name='kiosk_vaults',
+        verbose_name='Moneda',
+    )
+    denominacion = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        verbose_name='Denominación de Billete',
+        help_text='Valor facial del billete (ej. 100000 para PYG o 100 para USD).',
+    )
+    cantidad = models.PositiveIntegerField(
+        default=100,
+        verbose_name='Cantidad de Billetes Físicos',
+        help_text='Stock físico actual de piezas de esta denominación en el casete.',
+    )
+    capacidad_maxima = models.PositiveIntegerField(
+        default=2000,
+        verbose_name='Capacidad Máxima del Casete',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Casete de Billetes (Tótem)'
+        verbose_name_plural = 'Casetes de Billetes (Tótem)'
+        unique_together = ('totem', 'currency', 'denominacion')
+        ordering = ['totem', 'currency', '-denominacion']
+
+    def __str__(self) -> str:
+        return f'{self.totem.codigo} | {self.currency.code} {self.denominacion:,.0f} (Stock: {self.cantidad} un.)'
+
+    @property
+    def saldo(self) -> Decimal:
+        """Saldo monetario total almacenado en este casete."""
+        return self.denominacion * Decimal(self.cantidad)
+
+
+class KioskCashOperation(models.Model):
+    """
+    Registro y comprobante de movimiento físico de efectivo (aceptación / dispensación) en Kiosco (SCRUM-122).
+    """
+
+    class TipoOperacion(models.TextChoices):
+        ACEPTACION = 'ACEPTACION', 'Aceptación Física de Billetes'
+        DISPENSACION = 'DISPENSACION', 'Dispensación Física de Divisas'
+        RECARGA = 'RECARGA', 'Recarga / Mantenimiento de Casetes'
+
+    totem = models.ForeignKey(
+        KioskTotem,
+        on_delete=models.PROTECT,
+        related_name='cash_operations',
+        verbose_name='Tótem',
+    )
+    transaction = models.ForeignKey(
+        'Transaction',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='cash_operations',
+        verbose_name='Transacción Cambiaria',
+    )
+    uuid = models.UUIDField(
+        default=uuid.uuid4,
+        unique=True,
+        editable=False,
+        verbose_name='Identificador de Comprobante',
+    )
+    tipo_operacion = models.CharField(
+        max_length=20,
+        choices=TipoOperacion.choices,
+        verbose_name='Tipo de Movimiento',
+    )
+    currency = models.ForeignKey(
+        'rates.Currency',
+        on_delete=models.PROTECT,
+        related_name='cash_operations',
+        verbose_name='Moneda',
+    )
+    monto_total = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        verbose_name='Monto Total en Efectivo',
+    )
+    desglose_billetes = models.JSONField(
+        default=dict,
+        verbose_name='Desglose por Denominación',
+        help_text='Diccionario con la cantidad física por denominación, ej. {"100000": 3, "50000": 2}.',
+    )
+    total_billetes = models.PositiveIntegerField(
+        default=0,
+        verbose_name='Total de Billetes Físicos',
+    )
+    codigo_qr = models.TextField(
+        blank=True,
+        verbose_name='Cadena de Verificación QR',
+    )
+    hash_verificacion = models.CharField(
+        max_length=64,
+        blank=True,
+        verbose_name='Hash Criptográfico SHA-256',
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name='Fecha y Hora',
+    )
+
+    class Meta:
+        verbose_name = 'Comprobante de Movimiento en Efectivo'
+        verbose_name_plural = 'Comprobantes de Movimientos en Efectivo'
+        ordering = ['-created_at']
+
+    def __str__(self) -> str:
+        return f'{self.get_tipo_operacion_display()} {self.currency.code} {self.monto_total:,.2f} ({self.totem.codigo})'
+
+    @property
+    def fecha_formateada(self) -> str:
+        """Marca temporal formateada legible."""
+        return self.created_at.strftime("%d/%m/%Y %H:%M:%S")

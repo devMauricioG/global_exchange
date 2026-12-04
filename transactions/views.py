@@ -22,8 +22,8 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.generic import DetailView, ListView, TemplateView
 from django.db.models import Q
 from django.utils.dateparse import parse_date
-from authentication.permissions import ActiveCustomerRequiredMixin
-from django.utils.dateparse import parse_date
+from django.utils import timezone
+from authentication.permissions import ActiveCustomerRequiredMixin, RoleRequiredMixin, has_role
 from customers.models import Cliente
 from payments.models import PaymentMethod, ReceivingMethod
 from rates.models import Currency
@@ -32,6 +32,7 @@ from rates.services import (
     RateCalculationService,
     get_active_customer,
 )
+from transactions.analytics import TransactionAnalyticsService
 from transactions.forms import TransactionOrderForm
 from transactions.models import Transaction
 from transactions.services import TransactionService
@@ -90,7 +91,10 @@ class TransactionCreateView(ActiveCustomerRequiredMixin, View):
             return redirect('rates:rate_calculator')
 
         # Buscar medios de pago predeterminados para inicializar el formulario
-        default_payment = PaymentMethod.objects.filter(cliente=cliente, activo=True, es_predeterminado=True).first()
+        # SCRUM-145: Excluir EFECTIVO — solo disponible en Kiosco presencial.
+        default_payment = PaymentMethod.objects.filter(
+            cliente=cliente, activo=True, es_predeterminado=True,
+        ).exclude(tipo_medio=PaymentMethod.TipoMedio.EFECTIVO).first()
         default_receiving = ReceivingMethod.objects.filter(cliente=cliente, activo=True, es_predeterminado=True).first()
 
         initial_data = {
@@ -233,13 +237,17 @@ class TransactionDetailView(LoginRequiredMixin, DetailView):
             'medio_pago_origen', 'medio_acreditacion_destino',
             'usuario'
         )
-        if self.request.user.is_staff or self.request.user.is_superuser:
+        if self.request.user.is_staff or self.request.user.is_superuser or has_role(self.request.user, ['admin', 'operator']):
             return qs
 
         cliente = get_active_customer(self.request)
+        visibility_filter = Q(usuario=self.request.user) | Q(
+            cliente__assignments__user=self.request.user,
+            cliente__assignments__is_active=True,
+        )
         if cliente:
-            return qs.filter(cliente=cliente)
-        return qs.none()
+            visibility_filter |= Q(cliente=cliente)
+        return qs.filter(visibility_filter).distinct()
 
     def get_object(self, queryset=None):
         obj = super().get_object(queryset=queryset)
@@ -271,6 +279,30 @@ class TransactionDetailView(LoginRequiredMixin, DetailView):
         )
         if self.request.GET.get('checkout') == 'success':
             context['stripe_success'] = True
+
+        # Factura Electrónica SIFEN / KuDE (SCRUM-119)
+        factura = getattr(tx, 'factura_sifen', None)
+        if not factura:
+            from apps.invoicing.models import FacturaElectronica
+            factura = FacturaElectronica.objects.filter(transaction=tx).first()
+
+        if not factura and tx.estado == Transaction.Estado.COMPLETADA:
+            try:
+                from apps.invoicing.providers import get_invoice_provider
+                from apps.invoicing.services import InvoiceService
+                provider = get_invoice_provider()
+                resp = provider.emitir_factura(tx)
+                factura, _ = InvoiceService.get_or_create_for_transaction(tx, resp)
+            except Exception as e:
+                import logging
+                logging.getLogger(__name__).warning("No se pudo autogenerar FacturaElectronica para tx %s: %s", tx.pk, e)
+
+        legacy_invoice = getattr(tx, 'factura_electronica', None)
+        if not factura and legacy_invoice:
+            factura = legacy_invoice
+
+        context['factura'] = factura
+        context['invoice'] = factura
         return context
 
 
@@ -303,13 +335,17 @@ class TransactionPaymentCheckoutView(LoginRequiredMixin, DetailView):
             'medio_pago_origen', 'medio_acreditacion_destino',
             'usuario'
         )
-        if self.request.user.is_staff or self.request.user.is_superuser:
+        if self.request.user.is_staff or self.request.user.is_superuser or has_role(self.request.user, ['admin', 'operator']):
             return qs
 
         cliente = get_active_customer(self.request)
+        visibility_filter = Q(usuario=self.request.user) | Q(
+            cliente__assignments__user=self.request.user,
+            cliente__assignments__is_active=True,
+        )
         if cliente:
-            return qs.filter(cliente=cliente)
-        return qs.none()
+            visibility_filter |= Q(cliente=cliente)
+        return qs.filter(visibility_filter).distinct()
 
     def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         if not request.user.is_authenticated:
@@ -479,6 +515,21 @@ class TransactionPaymentCheckoutView(LoginRequiredMixin, DetailView):
             return self.get(request, *args, **kwargs)
 
 
+def _get_user_transaction_visibility_filter(request: HttpRequest, cliente: Cliente | None) -> Q:
+    """
+    Construye el filtro de visibilidad de transacciones para un usuario autenticado (SCRUM-138).
+    Incluye órdenes donde el usuario figura en ``tx.usuario``, clientes vinculados en
+    ``CustomerUserAssignment`` y el cliente activo en sesión.
+    """
+    visibility_filter = Q(usuario=request.user) | Q(
+        cliente__assignments__user=request.user,
+        cliente__assignments__is_active=True,
+    )
+    if cliente:
+        visibility_filter |= Q(cliente=cliente)
+    return visibility_filter
+
+
 class TransactionListView(LoginRequiredMixin, ListView):
     """
     Vista de listado de transacciones con filtros por estado y tipo de operación.
@@ -493,15 +544,17 @@ class TransactionListView(LoginRequiredMixin, ListView):
         TransactionService.cancel_expired_transactions()
 
         qs = Transaction.objects.select_related(
-            'cliente', 'base_currency', 'target_currency'
+            'cliente', 'base_currency', 'target_currency', 'usuario'
         ).order_by('-created_at')
 
-        if not (self.request.user.is_staff or self.request.user.is_superuser):
+        if not (
+            self.request.user.is_staff
+            or self.request.user.is_superuser
+            or has_role(self.request.user, ['admin', 'operator'])
+        ):
             cliente = get_active_customer(self.request)
-            if cliente:
-                qs = qs.filter(cliente=cliente)
-            else:
-                return qs.none()
+            visibility_filter = _get_user_transaction_visibility_filter(self.request, cliente)
+            qs = qs.filter(visibility_filter).distinct()
 
         # Filtros opcionales por GET
         estado = self.request.GET.get('estado', '').strip().upper()
@@ -535,11 +588,13 @@ class TransactionListView(LoginRequiredMixin, ListView):
         cliente = get_active_customer(self.request)
 
         base_qs = Transaction.objects.all()
-        if not (self.request.user.is_staff or self.request.user.is_superuser):
-            if cliente:
-                base_qs = base_qs.filter(cliente=cliente)
-            else:
-                base_qs = base_qs.none()
+        if not (
+            self.request.user.is_staff
+            or self.request.user.is_superuser
+            or has_role(self.request.user, ['admin', 'operator'])
+        ):
+            visibility_filter = _get_user_transaction_visibility_filter(self.request, cliente)
+            base_qs = base_qs.filter(visibility_filter).distinct()
 
         context['total_count'] = base_qs.count()
         context['pending_count'] = base_qs.filter(estado=Transaction.Estado.PENDIENTE).count()
@@ -670,6 +725,18 @@ class TransactionCreateApiView(View):
                 'error': 'Se requieren medio_pago_id y medio_acreditacion_id.'
             }, status=400)
 
+        # SCRUM-145: Rechazar medios de pago en EFECTIVO desde el canal web/API.
+        try:
+            pm = PaymentMethod.objects.get(pk=medio_pago_id, cliente=cliente)
+            if pm.tipo_medio == PaymentMethod.TipoMedio.EFECTIVO:
+                return JsonResponse({
+                    'success': False,
+                    'error': 'El pago en efectivo no está disponible en el canal web. '
+                             'Acérquese a nuestro Kiosco de Autoservicio Presencial.'
+                }, status=400)
+        except PaymentMethod.DoesNotExist:
+            pass  # Se deja que TransactionService valide la existencia
+
         try:
             if token:
                 tx = TransactionService.create_order_from_frozen_quote(
@@ -725,3 +792,94 @@ class TransactionCreateApiView(View):
         except Exception as exc:
             logger.exception("Error en API de transacción")
             return JsonResponse({'success': False, 'error': str(exc)}, status=500)
+
+
+# ==============================================================================
+# REPORTES ANALÍTICOS Y RENTABILIDAD CAMBIARIA (SCRUM-151)
+# ==============================================================================
+
+class TransactionAnalyticsReportView(RoleRequiredMixin, TemplateView):
+    """
+    Vista de reporte analítico de volumen operado, margen de spread y comisiones
+    por segmento con filtros temporales, de moneda y sucursal/caja (SCRUM-151).
+    """
+    allowed_roles = ('admin', 'operator')
+    template_name = 'transactions/analytics_report.html'
+
+    def get_context_data(self, **kwargs) -> Dict[str, Any]:
+        context = super().get_context_data(**kwargs)
+        report = TransactionAnalyticsService.get_analytics_report(self.request.GET)
+        context.update(report)
+        context['query_string'] = self.request.GET.urlencode()
+        return context
+
+
+class TransactionAnalyticsExportCsvView(RoleRequiredMixin, View):
+    """
+    Endpoint de descarga en formato CSV (UTF-8) del reporte analítico de rentabilidad (SCRUM-151).
+    """
+    allowed_roles = ('admin', 'operator')
+
+    def get(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
+        report = TransactionAnalyticsService.get_analytics_report(request.GET)
+        csv_content = TransactionAnalyticsService.export_csv(report)
+        filename = f"reporte_rentabilidad_{timezone.localdate().strftime('%Y%m%d')}.csv"
+        response = HttpResponse(csv_content, content_type='text/csv; charset=utf-8')
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
+
+
+class TransactionAnalyticsExportPdfView(RoleRequiredMixin, View):
+    """
+    Endpoint de descarga en formato PDF del reporte ejecutivo de rentabilidad (SCRUM-151).
+    """
+    allowed_roles = ('admin', 'operator')
+
+    def get(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
+        report = TransactionAnalyticsService.get_analytics_report(request.GET)
+        pdf_bytes = TransactionAnalyticsService.export_pdf(report)
+        filename = f"reporte_rentabilidad_{timezone.localdate().strftime('%Y%m%d')}.pdf"
+        response = HttpResponse(pdf_bytes, content_type='application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
+
+
+class TransactionAnalyticsApiView(View):
+    """
+    Endpoint JSON de inteligencia financiera con KPIs, desglose por segmento/par/sucursal
+    y series temporales diarias para consumo analítico y del tablero Chart.js (SCRUM-151 / SCRUM-152).
+    """
+
+    def get(self, request: HttpRequest, *args, **kwargs) -> JsonResponse:
+        if not request.user.is_authenticated:
+            return JsonResponse({'success': False, 'error': 'Usuario no autenticado.'}, status=401)
+        if not has_role(request.user, ('admin', 'operator')):
+            return JsonResponse(
+                {'success': False, 'error': 'No posee permisos para consultar reportes de rentabilidad.'},
+                status=403,
+            )
+
+        report = TransactionAnalyticsService.get_analytics_report(request.GET)
+        return JsonResponse(TransactionAnalyticsService.serialize_report_json(report))
+
+
+# ==============================================================================
+# TABLERO INTERACTIVO DE GANANCIAS Y EVOLUCIÓN DE TASAS (SCRUM-152)
+# ==============================================================================
+
+class ProfitDashboardView(RoleRequiredMixin, TemplateView):
+    """
+    Tablero gerencial interactivo con gráficos Chart.js responsivos de tendencias
+    de volumen operado, márgenes de spread, comisiones, utilidades netas y evolución
+    histórica de cotizaciones (SCRUM-152).
+    """
+    allowed_roles = ('admin', 'operator')
+    template_name = 'transactions/dashboard_profits.html'
+
+    def get_context_data(self, **kwargs) -> Dict[str, Any]:
+        context = super().get_context_data(**kwargs)
+        report = TransactionAnalyticsService.get_analytics_report(self.request.GET)
+        context.update(report)
+        context['initial_chart_data'] = TransactionAnalyticsService.serialize_report_json(report)
+        context['query_string'] = self.request.GET.urlencode()
+        return context

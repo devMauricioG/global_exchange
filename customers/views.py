@@ -13,7 +13,8 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.messages.views import SuccessMessageMixin
 from django.core.paginator import Paginator
-from django.db.models import Q, QuerySet
+from django.db import IntegrityError
+from django.db.models import ProtectedError, Q, QuerySet
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse_lazy
@@ -245,9 +246,62 @@ class ClienteUpdateView(LoginRequiredMixin, SuccessMessageMixin, UpdateView):
         return context
 
 
+def _get_cliente_linked_summary(cliente: Cliente) -> Dict[str, Any]:
+    """
+    Evalúa si el cliente posee transacciones, cuentas o asignaciones vinculadas (SCRUM-146).
+    """
+    transacciones_count = cliente.transacciones.count() if hasattr(cliente, 'transacciones') else 0
+    medios_pago_count = cliente.medios_pago.count() if hasattr(cliente, 'medios_pago') else 0
+    medios_acreditacion_count = (
+        cliente.medios_acreditacion.count() if hasattr(cliente, 'medios_acreditacion') else 0
+    )
+    asignaciones_count = cliente.assignments.count() if hasattr(cliente, 'assignments') else 0
+    cuentas_count = medios_pago_count + medios_acreditacion_count
+    has_linked = (transacciones_count + cuentas_count + asignaciones_count) > 0
+    return {
+        'has_linked_records': has_linked,
+        'linked_transactions_count': transacciones_count,
+        'linked_accounts_count': cuentas_count,
+        'linked_assignments_count': asignaciones_count,
+    }
+
+
+def _safe_delete_or_inactivate_cliente(cliente: Cliente) -> tuple[bool, str]:
+    """
+    Ejecuta eliminación física si el cliente no tiene vínculos, o inactivación lógica
+    (``is_active=False``) si existen transacciones, cuentas o asignaciones asociadas
+    para evitar excepciones de clave foránea (SCRUM-146).
+
+    :return: Tupla ``(eliminado_fisicamente, mensaje)``.
+    """
+    nombre = cliente.nombre
+    summary = _get_cliente_linked_summary(cliente)
+
+    if summary['has_linked_records']:
+        cliente.is_active = False
+        cliente.save(update_fields=['is_active', 'updated_at'])
+        return (
+            False,
+            f'El cliente "{nombre}" posee transacciones o cuentas vinculadas, '
+            f'por lo que fue inactivado de forma segura (baja lógica).',
+        )
+
+    try:
+        cliente.delete()
+        return True, f'Cliente "{nombre}" eliminado exitosamente.'
+    except (ProtectedError, IntegrityError):
+        cliente.is_active = False
+        cliente.save(update_fields=['is_active', 'updated_at'])
+        return (
+            False,
+            f'El cliente "{nombre}" posee registros vinculados, '
+            f'por lo que fue inactivado de forma segura (baja lógica).',
+        )
+
+
 class ClienteDeleteView(LoginRequiredMixin, DeleteView):
     """
-    Vista web basada en clases para la confirmación y eliminación física de un cliente.
+    Vista web basada en clases para la confirmación y eliminación o baja lógica segura de un cliente.
 
     :cvar model: Modelo :class:`~customers.models.Cliente`.
     :cvar template_name: Plantilla de confirmación ('customers/cliente_confirm_delete.html').
@@ -260,19 +314,22 @@ class ClienteDeleteView(LoginRequiredMixin, DeleteView):
     context_object_name = 'cliente'
     success_url = reverse_lazy('customers:cliente-list')
 
+    def get_context_data(self, **kwargs: Any) -> Dict[str, Any]:
+        context = super().get_context_data(**kwargs)
+        context.update(_get_cliente_linked_summary(self.object))
+        return context
+
     def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         """
-        Procesa la eliminación definitiva del cliente y emite un mensaje flash de éxito.
-
-        :param request: Objeto de solicitud HTTP POST.
-        :type request: django.http.HttpRequest
-        :return: Redirección a la lista de clientes.
-        :rtype: django.http.HttpResponse
+        Procesa la baja del cliente: eliminación física si no tiene vínculos o
+        inactivación lógica (``is_active=False``) si posee transacciones o cuentas asociadas.
         """
         cliente = self.get_object()
-        nombre = cliente.nombre
-        cliente.delete()
-        messages.success(request, f'Cliente "{nombre}" eliminado exitosamente.')
+        deleted, msg = _safe_delete_or_inactivate_cliente(cliente)
+        if deleted:
+            messages.success(request, msg)
+        else:
+            messages.warning(request, msg)
         return redirect(self.success_url)
 
 
@@ -515,23 +572,20 @@ class ClienteDetailAPIView(View):
 
     def delete(self, request: HttpRequest, pk: Optional[int] = None, documento_ruc: Optional[str] = None) -> JsonResponse:
         """
-        Maneja solicitudes HTTP DELETE para eliminar de forma definitiva a un cliente.
-
-        :param request: Objeto de solicitud HTTP.
-        :type request: django.http.HttpRequest
-        :param pk: Clave primaria del cliente a eliminar.
-        :type pk: int, optional
-        :param documento_ruc: Documento o RUC del cliente a eliminar.
-        :type documento_ruc: str, optional
-        :return: JsonResponse con mensaje de confirmación (HTTP 200).
-        :rtype: django.http.JsonResponse
+        Maneja solicitudes HTTP DELETE aplicando baja lógica segura si el cliente posee
+        transacciones o cuentas vinculadas, o eliminación física en caso contrario (SCRUM-146).
         """
         cliente = self._get_object(pk=pk, documento_ruc=documento_ruc)
         cliente_id = cliente.id
-        cliente.delete()
+        deleted, msg = _safe_delete_or_inactivate_cliente(cliente)
         return JsonResponse(
-            {'message': f'Cliente con ID {cliente_id} eliminado exitosamente.'},
-            status=200
+            {
+                'message': msg,
+                'deleted_physically': deleted,
+                'is_active': False if not deleted else None,
+                'cliente_id': cliente_id,
+            },
+            status=200,
         )
 
 class SwitchActiveCustomerView(LoginRequiredMixin, View):

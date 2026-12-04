@@ -212,7 +212,12 @@
 <body>
 
 <div class="receipt-container">
-    <button class="print-btn" onclick="window.print()">🖨️ Imprimir / Guardar PDF</button>
+    <div class="print-btn" style="display: flex; gap: 0.5rem; background: transparent; padding: 0;">
+        <a href="{% url 'transactions:kude' transaction.pk %}" style="background-color: #0284c7; color: #ffffff; text-decoration: none; padding: 0.45rem 0.85rem; border-radius: 4px; font-weight: 700; font-size: 0.85rem; display: inline-flex; align-items: center;">📄 Ver KuDE</a>
+        <a href="{% url 'transactions:kude_pdf' transaction.pk %}" style="background-color: #ef4444; color: #ffffff; text-decoration: none; padding: 0.45rem 0.85rem; border-radius: 4px; font-weight: 700; font-size: 0.85rem; display: inline-flex; align-items: center;" download>📥 KuDE (PDF)</a>
+        <a href="{% url 'transactions:kude_xml' transaction.pk %}" style="background-color: #2563eb; color: #ffffff; text-decoration: none; padding: 0.45rem 0.85rem; border-radius: 4px; font-weight: 700; font-size: 0.85rem; display: inline-flex; align-items: center;" download>💾 XML</a>
+        <button onclick="window.print()" style="background-color: var(--text-main); color: white; border: none; padding: 0.45rem 0.85rem; border-radius: 4px; cursor: pointer; font-weight: 600; font-size: 0.85rem;">🖨️ Imprimir</button>
+    </div>
 
     <div class="header">
         <div class="header-company">
@@ -266,12 +271,12 @@
             <tr>
                 <td>Monto Entregado (Origen)</td>
                 <td>{{ transaction.moneda_origen.code }}</td>
-                <td style="text-align: right;">{{ transaction.monto_origen|floatformat:2 }}</td>
+                <td style="text-align: right;">{{ transaction.monto_origen|format_currency:transaction.moneda_origen }}</td>
             </tr>
             <tr>
                 <td>Monto a Liquidar (Destino)</td>
                 <td>{{ transaction.moneda_destino.code }}</td>
-                <td style="text-align: right;" class="success">{{ transaction.monto_destino|floatformat:2 }}</td>
+                <td style="text-align: right;" class="success">{{ transaction.monto_destino|format_currency:transaction.moneda_destino }}</td>
             </tr>
             <tr>
                 <td colspan="3" style="padding: 1.5rem 1rem;">

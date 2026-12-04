@@ -327,3 +327,507 @@ consigna. Cada integrante agrega su propia entrada al usar una IA.
 - Redacté el documento de trazabilidad de la tarea en `docs/documentacion/SCRUM-106.md` y actualicé `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`.
 - Generé el Git Tag oficial anotado `v4.0.0-sprint4` para la entrega formal del Hito 6 / Cierre del Sprint 4.
 
+
+---
+
+## Mauricio González — 01/11/2026 — Antigravity IDE (Gemini)
+
+**Contexto:** Hotfix / Sprint 4 — Terminal táctil /kiosk/ y endpoints para consulta, visualización y descarga de KuDE PDF y XML firmado (SCRUM-121)
+
+**Resumen:**
+- Diseñé e implementé la solución técnica integral para responder al requerimiento dual de terminal táctil de autoservicio y facturación electrónica KuDE de la SET/DNIT:
+- **Terminal Táctil Kiosco de Autoservicio (`/kiosk/`):**
+  - Desarrollé la vista interactiva `KioskHomeView` (`templates/kiosk/kiosk_home.html`) con diseño dark-mode de alta visibilidad, panel táctil de selección de divisas (USD, EUR, etc.), cotizador en tiempo real y teclado numérico virtual.
+  - Implementé el temporizador de seguridad de 90 segundos con reinicio dinámico ante toques/teclado, modal preventivo de expiración y retorno automático al estado inicial neutro para protección de datos personales.
+  - Expuse endpoints JSON: cotización en tiempo real (`/kiosk/api/quote/`), validación express de clientes por RUC o Cédula (`/kiosk/api/customer/lookup/`), registro rápido en un toque (`/kiosk/api/customer/register/`) y formalización instantánea con emisión de KuDE (`/kiosk/api/transact/`).
+- **Facturación Electrónica KuDE (SIFEN / e-Kuatia):**
+  - Creé el modelo `ElectronicInvoice` en `transactions/models.py` vinculado a `Transaction` para almacenar CDC de 44 dígitos, timbrado, numeración legal `001-001-XXXXXXX`, XML firmado y datos del código QR.
+  - Implementé en `transactions/kude_service.py` el algoritmo oficial Módulo 11 de la DNIT (`compute_mod11_dv`), generación matemática del CDC de 44 dígitos y generación canónica de XML conforme al esquema e-Kuatia con firma XMLDSig.
+  - Creé el generador nativo en Python de comprobantes KuDE PDF-1.4 (`transactions/kude_pdf.py`), eliminando dependencias externas de librerías binarias C/C++ y garantizando portabilidad multiplataforma.
+  - Implementé las vistas de visualización HTML responsiva (`/transactions/<pk>/kude/`), descarga de PDF binario (`/transactions/<pk>/kude/pdf/`), descarga de XML firmado (`/transactions/<pk>/kude/xml/`) y endpoint de consulta pública (`/kude/<identifier>/`).
+  - Integré accesos al KuDE en las plantillas `transaction_detail.html`, `receipt.html` y agregué el acceso al Kiosco en la barra de navegación principal `base.html`.
+- **Suite de Pruebas Unitarias e Integración (`transactions/tests_kiosk_kude.py`):**
+  - Escribí 20 pruebas automáticas cubriendo el algoritmo Módulo 11, estructura del CDC, generación de XML/QR/PDF, ciclo de vida del modelo `ElectronicInvoice`, endpoints de descarga, API pública y todas las funcionalidades de la terminal táctil Kiosco.
+- **Verificación de Calidad:**
+  - Ejecución de la suite completa de tests del proyecto: **475 tests aprobados al 100% de éxito (OK)**, 0 fallos, 0 errores, sin regresiones.
+  - Compilación limpia de documentación Sphinx con `-W` (0 advertencias, `build succeeded`).
+  - Redacción del reporte detallado en `docs/documentacion/SCRUM-121.md` y actualización del catálogo general en `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`.
+
+---
+
+## Mauricio González — 01/11/2026 — Antigravity IDE (Gemini)
+
+**Contexto:** Sprint 4 / Kiosco — Protocolo de cuota y cliente real FacturaSeguraClient con reserva blindada de 10 pruebas / KioskCashService (SCRUM-122)
+
+**Resumen:**
+- Implementé de manera integral el subsistema de gestión física de efectivo en terminales de autoservicio y la integración certificada con el PAC FacturaSegura:
+- **Protocolo de Cuota y Cliente Real `FacturaSeguraClient` (`transactions/facturasegura_client.py`):**
+  - Creé el modelo `FacturaSeguraConfig` en `transactions/models.py` para parametrizar el consumo de cuotas, el balance operativo y la reserva blindada inviolable de 10 pruebas (`test_quota_reserved = 10`).
+  - Diseñé el protocolo de blindaje: si la cuota comercial ordinaria se agota (`operational_quota_available == 0`), el sistema bloquea cualquier emisión ordinaria con `QuotaShieldExhaustedError`, preservando las 10 consultas restantes exclusivamente para la suite de pruebas automatizadas y QA.
+  - Implementé las operaciones `emitir_factura`, `consultar_factura`, `consultar_cuota` y `cancelar_factura`, actualizando el estado del modelo `ElectronicInvoice`.
+- **Servicio de Efectivo en Terminales Kiosco `KioskCashService` (`transactions/kiosk_cash_service.py`):**
+  - Modelé el hardware de la terminal `KioskTotem`, los casetes de billetes por denominación `KioskCashVault` y el registro de movimientos físicos `KioskCashOperation`.
+  - Definí el catálogo oficial de denominaciones permitidas (`DENOMINACIONES_PERMITIDAS`) para PYG, USD, EUR, BRL y ARS, con validación estricta y rechazo de billetes ilícitos o no estándar (`InvalidBillDenominationError`).
+  - Desarrollé la aceptación física de billetes con control de capacidad en casetes y registro transaccional atómico (`accept_cash`).
+  - Implementé el algoritmo de dispensación óptima (`calculate_dispense_breakdown` y `dispense_cash`) basado en Bounded Coin Change con backtracking, minimizando la cantidad de piezas físicas despachadas y controlando saldo en tótem (`InsufficientTotemBalanceError`, `CannotDispenseExactChangeError`).
+  - Construí un generador determinista nativo de códigos QR en formato SVG (`generate_qr_svg`), eliminando librerías binarias externas, y sellos de trazabilidad criptográfica SHA-256.
+- **Vistas, Endpoints y Plantillas:**
+  - Diseñé la plantilla imprimible de ticket térmico `templates/kiosk/cash_receipt.html` con desglose de billetes, totales, sellos y código QR SVG.
+  - Expuse endpoints REST para consulta de inventario (`/kiosk/api/cash/status/`), aceptación (`/kiosk/api/cash/accept/`), dispensación (`/kiosk/api/cash/dispense/`), comprobantes (`/kiosk/api/cash/receipt/<uuid>/`) y estado de cuota (`/kiosk/api/facturasegura/cuota/`).
+  - Integré la aceptación, dispensación y emisión certificada en la transacción de autoservicio `/kiosk/api/transact/` y actualicé `templates/kiosk/kiosk_home.html`.
+- **Suite de Pruebas Automatizadas (`transactions/tests_kiosk_cash_facturasegura.py`):**
+  - Escribí 25 casos de prueba unitarios e integrados cubriendo la validación de billetes, aceptación física, dispensación óptima, casos de saldo insuficiente y cambio imposible, protocolo de cuota, reserva blindada de 10 pruebas, consultas y flujo completo de transacción.
+- **Verificación de Calidad:**
+  - Suite completa del sistema: **500 tests ejecutados y aprobados al 100% de éxito (OK)**, 0 fallos, 0 errores, sin regresiones.
+  - Compilación limpia de documentación Sphinx en modo estricto (`sphinx-build -W -b html`) con 0 advertencias.
+  - Redacción del informe formal en `docs/documentacion/SCRUM-122.md` y actualización de `docs/documentacion/Proyecto/RESOLUCION_TAREAS_IA.md`.
+
+---
+
+## Pablo Elizeche — 03/11/2026 — Antigravity IDE (Gemini)
+
+**Contexto:** Sprint 5 / Cajas — Modelado de datos para Cajas, Turnos y Movimientos de Efectivo en `apps/cash/` (SCRUM-114)
+
+**Resumen:**
+- Diseñé e implementé la arquitectura de datos y la capa de servicios de dominio para la gestión presencial de ventanilla en sucursales dentro de la aplicación `apps/cash/`, dando cumplimiento formal a las normativas de la plataforma (RF-22, RF-23, RF-24 y RN05):
+  - **Puestos de Atención Física (`CashRegister` / alias `Caja`):**
+    - Modelo para administración de ventanillas y terminales físicas con identificador único (`register_code`), asignación de sucursal (`branch_name`), estado operativo (`CLOSED`, `OPEN`, `MAINTENANCE`, `INACTIVE`), cajero activo y saldos iniciales y finales históricos.
+    - Regla de validación que bloquea la apertura de cajas dadas de baja o inactivas.
+  - **Sesiones y Turnos de Caja (`CashShift` / alias `TurnoCaja`):**
+    - Ciclo de vida completo del turno: apertura con dotación de fondo inicial en efectivo por divisa (`initial_balances_json`, RF-22) y vinculación inmutable al `keycloak_user_id` del cajero (RN05).
+    - Métodos para cálculo en tiempo real de saldos disponibles (`calculate_current_balance`), determinación de saldos teóricos esperados (`calculate_expected_balances`) y proceso formal de arqueo físico (`close_and_reconcile`, RF-23).
+    - Detección matemática de sobrantes o faltantes en el conteo de billetes (`difference_balances_json`), clasificando el cierre como Cuadrado (`RECONCILED`) o Con Discrepancias (`DISCREPANCY`).
+  - **Auditoría Inmutable de Movimientos de Efectivo (`CashMovement` / alias `MovimientoEfectivo`):**
+    - Registro inmutable de transacciones físicas de efectivo para auditoría forense (RF-24), tipificado en 8 categorías formales (apertura, cobro, entrega, dotación, remesa, ajustes y cierre) y flujos `IN`/`OUT`.
+    - Blindaje estricto de inmutabilidad: validación en `clean()`, `save()` y `delete()` impidiendo cualquier alteración o supresión de movimientos registrados.
+  - **Capa de Servicios de Dominio (`apps/cash/services.py`):**
+    - `CashService`: Orquestación atómica de apertura de turnos (`open_shift`), registro de movimientos con validación de saldo disponible para evitar descubiertos (`InsufficientCashBalanceError`), integración con transacciones cambiarias presenciales (`register_transaction_cash`), conciliación y arqueo (`close_shift`) y resumen consolidado (`get_shift_summary`).
+  - **Administración y Documentación:**
+    - Panel de administración Django (`apps/cash/admin.py`) con badges por color, filtros y modo estricto de solo lectura para auditoría.
+    - Incorporación del módulo en Sphinx (`docs/sphinx/source/cash.rst` y `modules.rst`), logrando compilación limpia (`build succeeded`).
+  - **Suite de Pruebas Unitarias e Integración (`apps/cash/tests.py`):**
+    - 18 pruebas automáticas cubriendo modelos, unicidad, validaciones, ciclo de vida de turnos, arqueos con/sin descuadre, control de saldo, inmutabilidad y formalización con transacciones cambiarias (100% OK).
+  - **Verificación de Calidad:**
+    - Suite completa del proyecto: **518 tests aprobados al 100% de éxito (OK)**, 0 fallos, 0 errores, sin regresiones.
+    - Generación de informe técnico en `docs/documentacion/SCRUM-114.md` y actualización de `RESOLUCION_TAREAS_IA.md`.
+
+
+
+---
+
+## Pablo Elizeche — 03/11/2026 — Antigravity IDE (Gemini)
+
+**Contexto:** Sprint 5 / Cajas — Vistas y formularios para Apertura, Registro de Efectivo y Cierre con Arqueo de Caja (SCRUM-115)
+
+**Resumen:**
+- Desarrollé en `apps/cash/` el subsistema de vistas basadas en clases (CBV), formularios especializados y plantillas visuales responsivas para la interacción de cajeros y supervisores en ventanilla física, asegurando el cumplimiento de RF-22, RF-23, RF-24 y RN05:
+  - **Formularios Dinámicos con Validación Estricta (`apps/cash/forms.py`):**
+    - `CashShiftOpenForm`: Selección de caja cerrada y habilitada, con generación dinámica de campos para dotación de fondo inicial en cada divisa activa (`initial_<DIVISA>`) y asociación del `keycloak_user_id` del cajero.
+    - `CashMovementForm`: Formulario de registro de movimientos manuales (aportes de tesorería, remesas de seguridad y ajustes) con control de saldo disponible previo al impacto contable para evitar descubiertos.
+    - `BlindReconciliationForm`: Protocolo de arqueo ciego que no revela los saldos contables del sistema al operador y recoge el conteo físico de billetes y monedas por divisa.
+  - **Vistas Basadas en Clases (`apps/cash/views.py`):**
+    - Implementación de 9 CBVs protegidas con `LoginRequiredMixin` y `RoleRequiredMixin` (`admin`, `operator`, `cajero`): `CashDashboardView`, `CashShiftOpenView`, `CashMovementCreateView`, `CashShiftCloseView`, `CashShiftDetailView`, `CashShiftReceiptView`, `CashShiftListView`, `CashRegisterListView` y el endpoint JSON `CashShiftStatusApiView`.
+    - Presentación de métricas financieras de apertura, movimientos acumulados por sentido de flujo (`IN`/`OUT`) y saldos actuales.
+    - Generación y renderizado del acta de arqueo formal con determinación matemática de sobrantes, faltantes o cuadre exacto (`RECONCILED`/`DISCREPANCY`).
+  - **Plantillas Web e Integración en Navbar (`templates/cash/` y `templates/base.html`):**
+    - 7 plantillas HTML responsivas (`dashboard.html`, `shift_open.html`, `movement_create.html`, `shift_close.html`, `shift_detail.html`, `shift_list.html`, `register_list.html`) diseñadas con la paleta oscura de la plataforma, estados visuales, badges por divisa y sección de firmas para impresión.
+    - Incorporación de acceso directo `💵 Cajas` en el navbar superior para operadores y administradores.
+  - **Rutas (`apps/cash/urls.py` y `config/urls.py`):**
+    - Configuración integral bajo el namespace `cash` con prefijo `/cash/`.
+  - **Documentación Técnica Sphinx:**
+    - Actualización de `docs/sphinx/source/cash.rst` integrando los módulos `forms`, `views` y `urls`. Compilación de Sphinx limpia (`build succeeded`).
+  - **Verificación y Calidad de Software:**
+    - Suite de pruebas de `apps.cash` ampliada de 18 a **36 tests unitarios e integrados** (`apps/cash/tests.py`) al 100% de éxito.
+    - Suite completa del proyecto: **536 tests aprobados al 100% de éxito (OK)**, 0 fallos, 0 errores, sin regresiones.
+    - Generación de informe técnico detallado en `docs/documentacion/SCRUM-115.md` y actualización de `RESOLUCION_TAREAS_IA.md`.
+
+---
+
+## Pablo Elizeche — 05/11/2026 — Antigravity IDE (Gemini)
+
+**Contexto:** Sprint 5 / Cajas — Configuración de Rol Cajero, permisos RBAC y blindaje de vistas de tesorería (SCRUM-116)
+
+**Resumen:**
+- Implementé el blindaje integral de control de acceso basado en roles (RBAC) y aislamiento multi-usuario para el módulo de Cajas y Tesorería en sucursales, en estricto cumplimiento de RN05, RF-22, RF-23 y RF-24:
+  - **Integración con Keycloak:**
+    - Declaré el rol de realm `cajero` en `keycloak/imports/realm-export.json` y creé la entidad correspondiente en el realm `GlobalExchangeRealm` en ejecución vía `kcadm.sh`.
+    - Actualicé `KeycloakOIDCAuthenticationBackend` para mapear los claims `cajero` y `cashier` al grupo nativo de Django `'cajero'`.
+  - **Jerarquía RBAC y Mixins de Permisos (`authentication/permissions.py`):**
+    - Establecí la jerarquía estricta de privilegios: `Admin` $\ge$ `Operator` $\ge$ `Cajero` $\ge$ `User`.
+    - Desarrollé el decorador `@cajero_required` para FBVs y el mixin `CashierRequiredMixin` para CBVs.
+    - Desarrollé la función `verify_shift_ownership(user, shift)` y el mixin `ShiftOwnershipRequiredMixin` para validar la titularidad de los turnos de caja.
+  - **Contexto Global, Filtros y UI:**
+    - Agregué `is_cajero` y `primary_role='Cajero'` en `authentication/context_processors.py`.
+    - Añadí filtros de plantilla `has_role:"cajero"` y badge visual `.role-cajero` (`💵 Cajero`) en `auth_tags.py` y `templates/base.html`.
+    - Hilité el acceso `💵 Cajas` en la barra superior condicionado a `{% if is_cajero or is_operator or user|has_any_role:"admin,operator,cajero" %}`.
+  - **Blindaje de Vistas y Aislamiento de Turnos (`apps/cash/views.py`):**
+    - Actualicé `CashBaseMixin` para heredar de `CashierRequiredMixin`.
+    - Apliqué aislamiento de turnos en `CashShiftCloseView`, `CashShiftDetailView`, `CashShiftReceiptView` y `CashShiftStatusApiView`, arrojando `PermissionDenied` (HTTP 403) ante intentos no autorizados de acceso a turnos ajenos.
+    - Aseguré que `CashShiftListView` filtre por cajero titular para operadores de ventanilla, reservando la visualización global para supervisores y administradores.
+  - **Verificación y Pruebas Automatizadas:**
+    - Desarrollé 9 pruebas en `authentication/tests.py` (`CajeroRoleAndShiftIsolationTests`) -> 70 tests OK.
+    - Desarrollé 9 pruebas en `apps/cash/tests.py` (`CashRBACAndShiftIsolationTests`) -> 45 tests OK.
+    - Suite global del proyecto: **554 tests aprobados al 100% de éxito (OK)**, 0 fallos, 0 errores, sin regresiones.
+    - Compilación de Sphinx limpia (`build succeeded`).
+    - Elaboración del informe técnico en `docs/documentacion/SCRUM-116.md` y registro en `RESOLUCION_TAREAS_IA.md`.
+
+---
+
+### Entrada #25: Incorporación del Módulo de Inventario de Billetes por Denominación en SCRUM-116
+
+**Usuario:** Todo lo del scrum 117, debe entrar como scrum 116, que todavía no se commiteó, cualquier cosa que creaste como rama u otra cosa, distinta al del scrum 116, elimina. Y mete todo lo que hiciste del 117 al 116.
+
+**Resumen:**
+- Unifiqué todo el alcance del módulo de inventario de billetes por denominación y control de bóveda central dentro de la rama y tarea `feature/SCRUM-116`:
+  - **Eliminación y Limpieza:**
+    - Eliminé la rama git `feature/SCRUM-117` retornando al branch activo `feature/SCRUM-116`.
+    - Eliminé los archivos temporales y documentos separados de SCRUM-117, unificando especificaciones e historias Gherkin en `docs/documentacion/SCRUM-116.md`.
+    - Actualicé todos los docstrings y comentarios en `apps/cash/*.py` para alinearlos a SCRUM-116.
+  - **Modelos de Datos y Migración (`apps/cash/inventory_models.py`, `models.py`):**
+    - `Vault`: Bóvedas centrales de efectivo por sucursal.
+    - `CurrencyDenomination`: Denominaciones oficiales reconocidas por cada divisa activa con restricción `unique_together = ('currency', 'value')`.
+    - `BanknoteInventory`: Existencias físicas no negativas en bóveda o caja con validación en `clean()` y propiedad calculada `total_amount`.
+    - `InitialFloatConfig`: Reglas configurables de dotación inicial por denominación con soporte de dotación parcial (`allow_partial_fill`).
+    - `BanknoteMovement`: Registro forense inmutable de transferencias físicas con protección en `save()` y `delete()`.
+    - `ShiftDenominationCount`: Arqueo físico por turno con métodos `calculate_expected()` y `update_reconciliation()`.
+    - Nuevos estados en `apps/cash/models.py`: `CashRegisterStatus.PENDING_CONTROL` y `ShiftStatus.PENDING_REVIEW`.
+    - Migración aplicada en base de datos: `apps/cash/migrations/0002_vault_alter_cashregister_status_and_more.py`.
+  - **Capa de Servicios de Dominio (`apps/cash/inventory_services.py`):**
+    - `InventoryService.open_shift_inventory()`: Transferencia atómica bóveda $\to$ caja para divisas con tasa de cambio activa, select_for_update y advertencia de dotación parcial.
+    - `InventoryService.register_exchange_operation()`: Actualización de stock de caja en tiempo real y validación previa de existencias (`InsufficientRegisterStockError`).
+    - `InventoryService.submit_cashier_count()`: Protocolo de arqueo ciego donde el cajero declara el conteo físico, transicionando a `PENDING_REVIEW` / `PENDING_CONTROL`.
+    - `InventoryService.approve_reconciliation()`: Resolución del Administrador con acciones `APPROVE` (transferencia caja $\to$ bóveda y cierre), `REJECT` (reapertura para reconteo) y `APPROVE_WITH_ADJUSTMENT` (con motivo obligatorio y cantidades ajustadas).
+    - `InventoryService.get_register_stock_summary()`, `get_vault_stock_summary()` y `vault_deposit()`.
+  - **Vistas CBV, Rutas y Plantillas Web (`apps/cash/inventory_views.py`, `inventory_urls.py`, `templates/cash/`):**
+    - `VaultDashboardView` y `VaultDepositView` (acceso exclusivo administrador).
+    - `ShiftInventoryView` (stock físico del puesto de atención para cajero/operador con `verify_shift_ownership`).
+    - `CashierDenominationCountView` (formulario de arqueo ciego por denominación para el cajero titular).
+    - `AdminReconciliationListView` y `AdminReconciliationActionView` (revisión y aprobación/ajuste/rechazo de arqueos por el administrador).
+    - Plantillas responsivas diseñadas bajo el tema oscuro del proyecto: `vault_dashboard.html`, `vault_deposit.html`, `shift_inventory.html`, `cashier_denomination_count.html`, `admin_reconciliation_list.html` y `admin_reconciliation_detail.html`.
+  - **Panel de Administración (`apps/cash/admin.py`):**
+    - Registro de `VaultAdmin`, `CurrencyDenominationAdmin`, `BanknoteInventoryAdmin`, `InitialFloatConfigAdmin`, `BanknoteMovementAdmin` y el inline `ShiftDenominationCountInline` en `CashShiftAdmin`.
+  - **Pruebas Automatizadas y Calidad:**
+    - Creada suite `apps/cash/tests_inventory.py` con 27 pruebas unitarias e integración que verifican modelos, servicios, concurrencia, dotaciones parciales, excepciones de dominio, inmutabilidad y arqueos.
+    - Suite completa del proyecto: **581/581 tests OK** (100% éxito, 0 fallos, 0 errores).
+    - Compilación limpia de documentación Sphinx.
+
+---
+
+## Mauricio González — 05/11/2026 — Antigravity IDE (Gemini)
+
+**Contexto:** Sprint 5 / Invoicing — Arquitectura desacoplada para Facturación Electrónica (InvoiceProvider y MockInvoiceProvider) (SCRUM-117)
+
+**Resumen:**
+- Diseñé e implementé en la nueva aplicación `apps/invoicing/` el patrón Strategy / Adapter para la integración con Facturación Electrónica SIFEN / e-Kuatia, rigurosamente basado en la especificación técnica oficial del PDF *"API de Factura Segura para ESI (External Systems Interoperation) v01"*:
+  - **Patrón Strategy / Adapter y Contratos Formales (`apps/invoicing/providers/` y `types.py`):**
+    - Interfaz abstracta base `InvoiceProvider` (`apps/invoicing/providers/base.py`) que estandariza las 8 operaciones oficiales del manual ESI: `calcular_de`, `generar_de`, `get_estado_sifen`, `sol_cancelacion`, `sol_inutilizacion`, `dwn_kude`, `dwn_xml` y la fachada `emitir_factura`.
+    - DTOs inmutables con dataclasses en `apps/invoicing/types.py` (`InvoiceResponse`, `StatusResponse`, `CalculationResult`, `EstadoSifenEnum`).
+    - Jerarquía de excepciones en `apps/invoicing/exceptions.py` (`InvoiceProviderError`, `QuotaExhaustedError`, `LiveModeDisabledError`, `InvoiceValidationError`).
+  - **Motor Matemático SIFEN Canónico (`apps/invoicing/calculators.py`):**
+    - Implementación del algoritmo oficial de Módulo 11 (`compute_mod11_dv`) para RUC y claves de acceso.
+    - Generador de CDC oficial de 44 dígitos (`generate_cdc`) con tipo de documento, RUC emisor, DV, establecimiento, punto de expedición, número correlativo, tipo de contribuyente, fecha YYYYMMDD, tipo de emisión, código de seguridad de 9 dígitos y DV Módulo 11 final.
+    - Motor de cálculo matemático `calculate_de` que reproduce con exactitud las fórmulas de las páginas 17 a 21 del manual ESI para ítems gravados (10% y 5%), gravado parcial (proporción gravada y base exenta), exentos y exonerados, con liquidación de IVA y cálculo de subtotales.
+  - **Simulador de Alta Fidelidad (`MockInvoiceProvider`):**
+    - Generación de CDCs de 44 dígitos válidos y estado SIFEN `0260 - Aprobado`.
+    - Generador autónomo de PDF binario KuDE 1.4 sin dependencias externas.
+    - Generador de XML firmado canónico bajo esquema `rDE` (`http://ekuatia.set.gov.py/sifen/xsd`).
+    - Almacén en memoria para registro de CDC emitidos, cancelaciones simuladas e inutilizaciones, garantizando **0 consumo de cuota real de la API de Factura Segura**.
+  - **Adaptador Real y Blindaje de Seguridad (`FacturaSeguraProvider` y `factory.py`):**
+    - Implementación del protocolo envelope ESI (`/misife00/v1/esi`), autenticación `/login?include_auth_token` y header `Authentication-Token`.
+    - Guardián estricto que dispara `LiveModeDisabledError` ante cualquier intento de llamada externa cuando `FACTURA_SEGURA_LIVE_ENABLED=False` (configurado por defecto).
+    - Fábrica `get_invoice_provider()` con selección automática según entorno e inyección de mocks para tests.
+  - **Documentación Técnica Sphinx y Calidad:**
+    - Documentación completa en `docs/sphinx/source/invoicing.rst` integrada en `modules.rst`. Compilación limpia de Sphinx (`build succeeded`).
+    - Suite de **25 pruebas unitarias e integración en `apps/invoicing/tests.py`** con **93% de cobertura**.
+    - Suite completa del proyecto: **561 tests aprobados al 100% de éxito (OK)**, 0 fallos, 0 errores, sin regresiones.
+    - Redacción del reporte de ingeniería en `docs/documentacion/SCRUM-117.md` y actualización de `TAREAS.md` y `RESOLUCION_TAREAS_IA.md`.
+
+---
+
+## Mauricio González — 05/11/2026 — Antigravity IDE (Gemini)
+
+**Contexto:** Sprint 5 / Invoicing — Modelado de Factura Electrónica y persistencia de CDC, estados SIFEN, KuDE PDF y XML (SCRUM-118)
+
+**Resumen:**
+- Diseñé e implementé en `apps/invoicing/` la capa completa de persistencia del Documento Tributario Electrónico (DTE) y su representación gráfica KuDE en estricto cumplimiento de los estándares de la DNIT / SIFEN y la especificación ESI v01:
+  - **Modelo Canónico `FacturaElectronica` (`apps/invoicing/models.py`):**
+    - Vínculo `OneToOneField` con `transactions.Transaction` bajo `related_name='factura_sifen'`, aislando de manera limpia el nuevo modelo de los modelos heredados.
+    * Clave de Acceso (CDC) de 44 dígitos numéricos con restricción `unique=True` e indexación en base de datos.
+    * Número legal de comprobante `001-001-0000001`, timbrado fiscal, RUC y razón social de emisor y receptor.
+    * TextChoices estandarizados para condición de venta (`CondicionVenta`: `CONTADO`, `CREDITO`) y estados oficiales de autorización en SIFEN (`EstadoSifen`: 10 estados canónicos).
+    * Persistencia de respuesta cruda en JSON (`respuesta_sifen_raw`) para auditoría forense tributaria.
+    * Persistencia dual de artefactos: campo de texto `xml_firmado` y campos físicos `FileField` para archivo XML (`invoicing/xml/%Y/%m/`) y KuDE PDF binario (`invoicing/kude/%Y/%m/`).
+    * Bandera de seguridad `es_simulada` con valor predeterminado `True` (cero consumo accidental de cuota).
+    * Propiedades calculadas: `cdc_formatted` (formato canónico de 11 grupos de 4 dígitos separados por guiones), `is_aprobado`, `is_cancelado`, `is_inutilizado`.
+    * Métodos auxiliares de guardado: `save_xml_content()` y `save_pdf_content()`.
+    * Índices compuestos y optimizados para auditoría por estado, fecha y simulación.
+  - **Servicio de Dominio `InvoiceService` (`apps/invoicing/services.py`):**
+    - Implementación de `create_from_response(transaction, invoice_response)` con orquestación transaccional (`transaction.atomic`) para guardar metadatos, XML y KuDE PDF.
+    - Método `update_estado(cdc, status_response)` con bloqueo pesimista (`select_for_update`) para transiciones de estado y almacenamiento de respuestas raw.
+    - Operación idempotente `get_or_create_for_transaction()` para evitar facturación duplicada.
+    - Normalizador tolerante de strings de estado `_map_estado()`.
+  - **Panel de Administración (`apps/invoicing/admin.py`):**
+    - Panel de auditoría de solo lectura (`readonly_fields`) para salvaguardar la inmutabilidad tributaria.
+    - Badges de color HTML para estados SIFEN (`estado_sifen_badge`), formateo visual de CDC y filtros laterales.
+  - **Migraciones y Documentación Técnica Sphinx:**
+    - Generación y verificación de la migración inicial `0001_initial.py` en `apps/invoicing/migrations/`.
+    - Actualización de `invoicing.rst` para incorporar `models`, `services` y `admin`.
+    - Compilación limpia de Sphinx HTML (`build succeeded`).
+  - **Pruebas Automatizadas y Cobertura:**
+    - Diseñadas **25 nuevas pruebas unitarias e integración en `apps/invoicing/tests.py`** (`FacturaElectronicaModelTests` e `InvoiceServiceTests`), alcanzando 50 tests en la app.
+    - Suite global completa: **631 tests aprobados al 100% de éxito (OK)**, 0 fallos, 0 errores, sin regresiones.
+    - Documentación técnica redactada en `docs/documentacion/SCRUM-118.md` y actualización de `TAREAS.md` y `RESOLUCION_TAREAS_IA.md`.
+
+---
+
+## Mauricio Gonz�lez � 05/11/2026 � Antigravity IDE (Gemini)
+
+**Contexto:** Sprint 5 / Invoicing � Vistas y Endpoints para Consulta, Visualizaci�n y Descarga de KuDE PDF y XML Firmado (SCRUM-119)
+
+**Resumen:**
+- Implement� los endpoints y vistas del m�dulo can�nico de facturaci�n electr�nica (pps/invoicing/):
+  - **Vistas y Endpoints (pps/invoicing/views.py):** FacturaElectronicaDetailView, FacturaElectronicaPdfDownloadView, FacturaElectronicaXmlDownloadView, FacturaElectronicaSifenSyncAjaxView y FacturaConsultaApiView.
+  - **Rutas (pps/invoicing/urls.py):** Configuraci�n de 6 URLs bajo el prefijo invoicing/.
+  - **Integraci�n transaccional:** TransactionSifenSyncAjaxView en 	ransactions/kude_views.py; enriquecimiento de TransactionDetailView con auto-emisi�n de factura.
+  - **Card integrada en 	ransaction_detail.html:** Badge de estado SIFEN en tiempo real, CDC formateado con bot�n de copiado 1-click, botones de descarga PDF/XML, bot�n AJAX de sincronizaci�n SIFEN con spinner y feedback visual.
+  - **Seguridad:** InvoicingAccessMixin con control IDOR por CustomerUserAssignment.
+  - **Correcciones cr�ticas:** Shared registry en MockInvoiceProvider para coherencia entre instancias en tests AJAX; protecci�n contra OverflowError SQLite en b�squeda por ID largo.
+  - **Pruebas:** 11 nuevas pruebas en InvoicingViewsTests ? 61/61 OK en pps.invoicing.
+  - **Suite global:** 642/642 tests OK, Sphinx: uild succeeded.
+---
+
+## Mauricio González — 05/11/2026 — Antigravity IDE (Gemini)
+
+**Contexto:** Sprint 5 / Invoicing — Protocolo de Cuota y Cliente Real FacturaSeguraClient con Reserva Blindada de 10 Pruebas (SCRUM-120)
+
+**Resumen:**
+- Implementé el cliente HTTP nativo y gestor de cuotas en el módulo canónico de facturación electrónica (pps/invoicing/):
+  - **Cliente HTTP (pps/invoicing/client.py):** Conexión con https://apitest.facturasegura.com.py/ y portal productivo conforme a la especificación *API de Factura Segura para ESI v01*. Métodos implementados: login, calcular_de, generar_de, get_estado_sifen, dwn_kude, dwn_xml, sol_cancelacion, sol_inutilizacion.
+  - **Protocolo de Cuota y Reserva Blindada:** Mecanismo estricto con 	hreading.Lock que bloquea peticiones comerciales ordinarias cuando se alcanza el umbral (QuotaShieldExhaustedError), garantizando la preservación inalterable de **10 llamadas exclusivas para la presentación final en vivo y QA**.
+  - **Guardián de Modo Live:** Control estricto condicionado a FACTURA_SEGURA_LIVE_ENABLED=True, bloqueando llamadas accidentales a la API externa (LiveModeDisabledError) durante el desarrollo y ejecución de tests.
+  - **Integración con Adapter:** FacturaSeguraProvider adaptado para delegar transporte HTTP y cuotas en FacturaSeguraClient.
+  - **Excepciones de Dominio (pps/invoicing/exceptions.py):** QuotaShieldExhaustedError, TestQuotaExhaustedError y PresentationQuotaExhaustedError.
+  - **Pruebas Automatizadas:** 17 nuevas pruebas en FacturaSeguraClientAndQuotaProtocolTests alcanzando **78 tests en pps.invoicing**.
+  - **Suite Global:** **659/659 tests aprobados al 100% (OK)** sin regresiones. Documentación Sphinx HTML compilada con 0 warnings.
+
+---
+
+## Mauricio González — 05/11/2026 — Antigravity IDE (Gemini)
+
+**Contexto:** Sprint 5 / Cajas & Transacciones — Orquestación transaccional atómica de operaciones en efectivo con caja y facturación (SCRUM-123)
+
+**Resumen:**
+- Implementé y blindé la orquestación transaccional atómica para la liquidación en efectivo de operaciones cambiarias en ventanilla y terminales físicas:
+  - **Método `TransactionService.process_cash_payment()` (`transactions/services.py`):**
+    - Envoltorio atómico integral `@transaction.atomic` y bloqueo pesimista `select_for_update()` sobre la orden cambiaria.
+    - Validación de estados previos de la transacción: rechazo estricto de órdenes previamente `COMPLETADA` o `CANCELADA` con `ValidationError`.
+    - Resolución flexible y desacoplada del turno de caja (`CashShift`), permitiendo recibir instancias de `CashShift`, `CashRegister`, identificadores numéricos o inferencia automática del turno abierto asignado al cajero.
+    - Control de saldo físico y rechazo ante fondos insuficientes: disparo de `InsufficientCashBalanceError` y rollback completo en caso de que la caja no cuente con saldo físico suficiente en la divisa a dispensar.
+    - Registro inmutable de movimientos de cobro y entrega física de dinero (`CashMovement` / `MovimientoCaja`) vinculando montos, divisas, cajero y desglose de billetes físicos en `denominations_json`.
+    - Transición de la orden cambiaria a `COMPLETADA` con registro de fecha de pago, referencia externa `CASH-{caja}-{tx.id}` y pasarela `EFECTIVO`.
+    - Disparo atómico de la emisión de Factura Electrónica e-Kuatia / SIFEN (`FacturaElectronica`) y comprobante gráfico KuDE (`ElectronicInvoice`).
+    - Trazabilidad y auditoría de identidad mediante el claim inmutable de Keycloak (`keycloak_user_id`).
+  - **Integración y Ajustes de Dominio:**
+    - Exportación del alias en español `MovimientoCaja = CashMovement` en `apps/cash/models.py`.
+    - Extensión de `CashService.register_transaction_cash()` para admitir parámetros opcionales `denominations_in` y `denominations_out`.
+    - Enrutamiento y compatibilidad de namespaces en `apps/__init__.py` para `apps.transactions.models` y `apps.transactions.services`.
+    - Respaldo defensivo en `MockInvoiceProvider.emitir_factura` ante clientes sin RUC explícito.
+  - **Pruebas y Verificación:**
+    - Diseñé **11 pruebas unitarias e integración en `transactions/tests_cash_orchestration.py`** integradas en `transactions/tests.py`.
+    - Suite global completa: **642 tests aprobados al 100% de éxito (OK)**, 0 fallos, 0 errores, sin regresiones.
+    - Documentación técnica redactada en `docs/documentacion/SCRUM-123.md` y actualización de `RESOLUCION_TAREAS_IA.md`.
+
+---
+
+## Daniel Rivas — 06/11/2026 — Codex
+
+**Contexto:** Sprint 5 / Documentación técnica y preparación de QA (SCRUM-127)
+
+**Resumen:**
+- Revisé el comando `seed_data` y documenté los datos de prueba, los vínculos usuario-cliente y los flujos manuales de cliente, cajero/operador y kiosco en `docs/documentacion/Proyecto/MANUAL_DE_USUARIO.md`.
+- Verifiqué que los cuatro usuarios cliente de la seed poseen una asignación activa a su respectiva ficha; el usuario `operador` tiene los roles `operator` y `cajero`, y se utiliza para los flujos de caja.
+- Identifiqué la dependencia de inicio de sesión OIDC: las cuentas de prueba deben existir en Keycloak con el mismo correo y rol para conservar la sincronización con Django.
+- Compilé Sphinx en modo estricto con `sphinx-build -E -W -b html docs/sphinx/source docs/sphinx/build/html`. Corregí la referencia obsoleta a `apps.cash.tests_inventory` en `docs/sphinx/source/cash.rst`; resultado final: `build succeeded` sin errores ni advertencias.
+- El tag `v5.0.0-sprint5` queda pendiente hasta completar las pruebas funcionales y automatizadas.
+
+---
+
+## Armando Machuca — 28/11/2026 — Antigravity
+
+**Contexto:** Sprint 5 / Kiosk — Selector dinámico multidivisa y cotización cruzada en Kiosko (SCRUM-136)
+
+**Resumen:**
+- Diseñé e implementé el soporte completo para conversión entre cualquier par de divisas activas (directas, inversas y cruzadas) dentro del Kiosco táctil:
+  - **Backend (`transactions/kiosk_views.py`):**
+    - Creación de `KioskQuoteResolver` como motor único para `KioskQuoteApiView` y `KioskTransactApiView`, evitando duplicación de cálculos y preservando compatibilidad con parámetros legados (`currency` + `operation_type`).
+    - Resolución de cotizaciones cruzadas vía moneda pivote (priorizando `PYG` y con respaldo automático a otras monedas puente activas como `USD`/`EUR`), calculando tasas oficiales/netas, comisiones por segmento y límites operativos en modos `source` y `target`.
+    - Exposición del catálogo completo de divisas activas en `KioskHomeView` (`all_currencies`, `currencies_json`).
+  - **Frontend (`templates/kiosk/kiosk_home.html`):**
+    - Selectores duales táctiles de divisa origen y destino con botón de inversión rápida (`⇄`) y prevención automática de pares iguales.
+    - Toggle de ingreso por monto a entregar / monto a recibir, accesos rápidos contextuales por divisa, soporte decimal en teclado táctil/físico y visualización reactiva de ruta cruzada y piernas de tasa.
+  - **Calidad y Documentación:**
+    - Agregadas **10 pruebas automatizadas** en `transactions/tests/test_kiosk_multicurrency.py`.
+    - Documentación técnica en `docs/documentacion/SCRUM-136.md` y actualización de `RESOLUCION_TAREAS_IA.md`.
+
+---
+
+## Armando Machuca — 29/11/2026 — Antigravity
+
+**Contexto:** Sprint 5 / Kiosk — Vinculación y visualización compartida de transacciones entre Usuario y Cliente (SCRUM-138)
+
+**Resumen:**
+- Implementé la vinculación automática de `Transaction.usuario` desde `CustomerUserAssignment` en las operaciones de Kiosco:
+  - **Backend (`transactions/kiosk_views.py`):**
+    - Helper `_get_primary_customer_assignment(cliente)` para buscar la asignación activa principal.
+    - Helper `_resolve_kiosk_transaction_user(request, cliente)` con prioridad: usuario autenticado asignado → usuario vinculado principal → usuario autenticado (operador) → `None`.
+    - `KioskCustomerLookupApiView` ahora expone `has_linked_user`, `linked_user_id` y `linked_username` en la respuesta JSON.
+    - `KioskTransactApiView.post()` asigna `tx.usuario` automáticamente antes de crear la transacción.
+  - **Visibilidad expandida (`transactions/views.py`):**
+    - Helper `_get_user_transaction_visibility_filter()` construye filtro `Q` que combina `tx.usuario`, relaciones `CustomerUserAssignment` y cliente activo en sesión.
+    - `TransactionListView`, `TransactionDetailView` y `TransactionPaymentCheckoutView` usan el filtro expandido con `.distinct()` para usuarios no-staff, garantizando que un usuario vinculado vea las transacciones de su cliente asociado sin exponer transacciones de otros clientes.
+  - **Calidad y Documentación:**
+    - Agregadas **4 pruebas automatizadas** en `transactions/tests/test_scrum_138_kiosk_user_link.py` incluyendo test IDOR de aislamiento.
+    - Suite global: 687 tests OK sin regresiones. Sphinx build exitoso en modo estricto (`-W`).
+    - Documentación técnica en `docs/documentacion/SCRUM-138.md` y actualización de `RESOLUCION_TAREAS_IA.md`.
+
+---
+
+## Armando Machuca — 29/11/2026 — Antigravity
+
+**Contexto:** Sprint 5 / Kiosk — Restricción de efectivo en órdenes web y visibilidad clara de Kiosco para clientes (SCRUM-145)
+
+**Resumen:**
+- Restringí el uso de medios de pago en efectivo (`EFECTIVO`) en todo el canal web de clientes y mejoré la visibilidad del Kiosco Presencial:
+  - **Formularios y Vistas (`payments/forms.py`, `transactions/forms.py`, `transactions/views.py`):**
+    - Excluí `PaymentMethod.TipoMedio.EFECTIVO` de `PaymentMethodForm` (formulario web y API).
+    - Excluí `EFECTIVO` del queryset de `TransactionOrderForm`, de la preselección en `TransactionCreateView` y lo rechacé explícitamente en `TransactionCreateApiView`.
+  - **Interfaz y Menú (`templates/base.html`, `templates/home.html`, `templates/transactions/transaction_create.html`):**
+    - Actualicé el enlace del menú principal a `🏧 Kiosco Presencial`.
+    - Añadí un banner destacado en `templates/home.html` exclusivo para clientes con botón directo al Kiosco (`/kiosk/`), y un aviso contextual en `transaction_create.html`.
+  - **Calidad y Documentación:**
+    - Agregadas **8 pruebas automatizadas** en `transactions/tests/test_scrum_145_cash_web_restriction.py`.
+    - Suite global: **691/691 tests OK** y compilación Sphinx HTML exitosa bajo `-W`.
+    - Documentación técnica en `docs/documentacion/SCRUM-145.md` y actualización de `RESOLUCION_TAREAS_IA.md`.
+
+---
+
+## Armando Machuca — 29/11/2026 — Antigravity
+
+**Contexto:** Sprint 5 / Clientes — Fix del botón eliminar cliente con confirmación y baja lógica segura (SCRUM-146)
+
+**Resumen:**
+- Reparé el flujo completo de eliminación de clientes en `customers/views.py` y `templates/customers/cliente_confirm_delete.html`:
+  - **Backend (`customers/views.py`):**
+    - Helpers `_get_cliente_linked_summary()` y `_safe_delete_or_inactivate_cliente()` para detectar transacciones, cuentas (`PaymentMethod` / `ReceivingMethod`) y asignaciones (`CustomerUserAssignment`) antes de intentar `delete()`.
+    - Si existen registros vinculados (o ante `ProtectedError` / `IntegrityError`), se ejecuta inactivación lógica (`is_active=False`) tanto en `ClienteDeleteView` como en `ClienteDetailAPIView.delete()`.
+  - **Frontend (`templates/customers/cliente_confirm_delete.html`):**
+    - Corregí el listener JS que deshabilitaba `#confirmDeleteBtn` en `click` (abortando el submit del formulario) para hacerlo en el evento `submit` de `#deleteCustomerForm`.
+    - Añadí aviso contextual y etiqueta diferenciada (`Confirmar Baja Lógica`) cuando el cliente tiene vínculos.
+  - **Calidad y Documentación:**
+    - Agregadas **5 pruebas automatizadas** en `customers/tests_scrum_146_safe_delete.py`.
+    - Suite global: **688/688 tests OK** y compilación Sphinx HTML exitosa bajo `-W`.
+    - Documentación técnica en `docs/documentacion/SCRUM-146.md` y actualización de `RESOLUCION_TAREAS_IA.md`.
+
+---
+
+## Mauricio González — 02/12/2026 — Antigravity
+
+**Contexto:** Sprint 6 / Kiosko-Caja — Servicio de validación de saldo y denominaciones en TurnoCaja y asentamiento atómico de movimientos (SCRUM-137)
+
+**Resumen:**
+- Extendí `transactions/services.py`, `apps/cash/services.py` y `transactions/kiosk_views.py` para conectar integralmente el Kiosco con los turnos activos de Caja y validar disponibilidad física antes de liquidar:
+  - **Pre-validación en `transactions/services.py`:**
+    - Agregué `TransactionService.resolve_active_cash_shift()` y `TransactionService.check_cash_shift_availability()` con validación de saldo monetario del `CashShift` y combinabilidad exacta de billetes en `BanknoteInventory` / `denominations_breakdown_json`.
+    - Extendí `TransactionService.process_cash_payment()` con bloqueo pesimista (`select_for_update`), divisas explícitas (`currency_in`, `currency_out`) y sincronización atómica con `InventoryService.register_exchange_operation()`.
+  - **Integración Kiosco ↔ Caja (`transactions/kiosk_views.py`, `templates/kiosk/kiosk_home.html`, `templates/cash/*.html`):**
+    - Conecté `KioskHomeView` y `KioskTransactApiView` al `TurnoCaja` activo para asentar `MovimientoCaja` IN/OUT con rollback total ante faltantes y visibilidad inmediata en `/cash/`.
+  - **Calidad y Documentación:**
+    - Agregadas **6 pruebas unitarias e integración** en `transactions/tests/test_scrum_137_cash_kiosk_validation.py`.
+    - Suite global: **707/707 tests OK** y compilación Sphinx HTML exitosa bajo `-W`.
+    - Documentación técnica en `docs/documentacion/SCRUM-137.md`, actualización de `RESOLUCION_TAREAS_IA.md` y `TAREAS.md`.
+
+---
+
+## Mauricio González — 02/12/2026 — Antigravity
+
+**Contexto:** Sprint 6 / Kiosko-SIFEN — Fix del botón de confirmar en Kiosko, estabilización de `MockInvoiceProvider` y soporte FacturaSegura TEST (SCRUM-142)
+
+**Resumen:**
+- Resolví el fallo de `"Ocurrió un error de conexión al emitir la factura electrónica."` al confirmar operaciones en el Kiosco:
+  - **Emisión resiliente con savepoints (`transactions/services.py`, `transactions/kiosk_views.py`, `transactions/kude_service.py`):**
+    - Creé `TransactionService.emit_invoice_for_transaction()`, invocado desde `process_cash_payment()` y `KioskTransactApiView`, aislando con savepoints `transaction.atomic()` la llamada a `get_invoice_provider()` y el fallback inmediato a `MockInvoiceProvider` + `KudeService` sin envenenar la transacción PostgreSQL.
+    - Garantizé respuestas JSON estructuradas en `KioskTransactApiView.post()` ante cualquier excepción y recuperación ante colisión de CDC en `KudeService.get_or_create_invoice()`.
+  - **Estabilización de Providers y FacturaSegura TEST (`apps/invoicing/`, `config/settings/base.py`, `config/settings/test.py`):**
+    - Extraje el helper compartido `build_de_payload_from_transaction()` asegurando `dEst`, `dPunExp` y `dNumDoc` como texto de 7 dígitos con ceros iniciales (con rangos configurables por entorno para TEST, ej. `001`/`003` y `0000228–0000239`).
+    - Conecté `FacturaSeguraProvider.emitir_factura()` a `calcular_de` + `generar_de` en modo live respetando `LiveModeDisabledError` y blindaje UTF-8/latin1 en el generador PDF de `MockInvoiceProvider`.
+  - **Frontend Kiosco (`templates/kiosk/kiosk_home.html`):**
+    - Parseo seguro mediante `res.text()` + `JSON.parse()` diferenciando respuestas HTTP no-JSON de errores reales de red.
+  - **Calidad y Documentación:**
+    - Agregadas **6 pruebas automatizadas** en `transactions/tests/test_scrum_142_kiosk_invoicing_fix.py`.
+    - Suite global completa: **762/762 tests OK**.
+    - Documentación técnica en `docs/documentacion/SCRUM-142.md` y actualización de `RESOLUCION_TAREAS_IA.md` y `TAREAS.md`.
+
+---
+
+## Mauricio González — 02/12/2026 — Antigravity
+
+**Contexto:** Sprint 6 / Invoicing-SIFEN — Protocolo de contingencia fiscal y encolado de reintentos para SIFEN (SCRUM-143)
+
+**Resumen:**
+- Diseñé e implementé el protocolo completo de contingencia tributaria SIFEN en `apps/invoicing/` e integrado con Kiosco y Caja:
+  - **Modelado y Cola Persistente (`apps/invoicing/models.py`, `types.py`, `transactions/models.py`):**
+    - Agregué el estado `CONTINGENCIA` a `FacturaElectronica`, `ElectronicInvoice` y `EstadoSifenEnum`, junto con el modelo `InvoiceRetryQueue` (`PENDIENTE`, `PROCESANDO`, `SINCRONIZADA`, `AGOTADA`), backoff exponencial y snapshot DE con `iTipEmi='2'`.
+  - **Servicios de Contingencia (`apps/invoicing/services.py`, `transactions/services.py`, `transactions/kude_service.py`):**
+    - Implementé `InvoiceContingencyService` (`register_contingency`, `sync_contingency_invoice`, `process_retry_queue`) y lo integré en `TransactionService.emit_invoice_for_transaction()` para que si `FacturaSeguraProvider` / modo LIVE no responde, la operación se liquide igualmente en efectivo, se asiente en caja y la factura quede en `CONTINGENCIA` encolada para sincronización.
+  - **Operación Web, Admin y CLI (`apps/invoicing/views.py`, `urls.py`, `admin.py`, `management/commands/sync_sifen_contingencies.py`, `templates/`):**
+    - Tablero `/invoicing/contingencia/` (`ContingencyQueueDashboardView`), procesamiento masivo (`ContingencySyncAllView`), enlace en el sidebar (`templates/base.html`), reintento AJAX en `sync_sifen`, badge en `transaction_detail.html`, aviso en el modal de Kiosco (`kiosk_home.html`) y comando `sync_sifen_contingencies`.
+  - **Calidad y Documentación:**
+    - Agregadas **4 pruebas automatizadas** en `apps/invoicing/tests/test_scrum_143_contingency.py`.
+    - Suite global completa: **766/766 tests OK** y build Sphinx HTML sin errores propios.
+    - Documentación técnica en `docs/documentacion/SCRUM-143.md` y actualización de `RESOLUCION_TAREAS_IA.md` y `TAREAS.md`.
+
+---
+
+## Mauricio González — 02/12/2026 — Antigravity
+
+**Contexto:** Sprint 6 / Inteligencia Financiera — Módulo de reportes analíticos de transacciones y rentabilidad cambiaria (SCRUM-151)
+
+**Resumen:**
+- Diseñé e implementé el módulo de reportes analíticos y rentabilidad cambiaria en `transactions/`:
+  - **Servicio Analítico y Exportación (`transactions/analytics.py`, `transactions/services.py`):**
+    - Creé `TransactionAnalyticsService` con filtros combinables (`period`, `fecha_desde`/`fecha_hasta`, `moneda`, `segmento`, `tipo_operacion`, `estado`, `sucursal` incluyendo `ONLINE`, y `caja_id`), normalización multi-divisa a PYG, cálculo de margen de spread considerando descuentos por segmento (`SegmentCommission`), desglose por segmento/par/sucursal, serie temporal diaria (`daily_series`) y serie histórica de tasas (`rate_evolution`).
+    - Implementé exportación CSV UTF-8 con BOM y `TransactionReportPdfGenerator` (PDF-1.4 nativo sin dependencias externas).
+  - **Vistas, API JSON y Plantilla (`transactions/views.py`, `urls.py`, `templates/transactions/analytics_report.html`, `templates/base.html`, `templates/transactions/transaction_list.html`):**
+    - Agregué `/transactions/reports/`, `/transactions/reports/export/csv/`, `/transactions/reports/export/pdf/` y `/transactions/api/analytics/` protegidos por RBAC (`admin`, `operator`).
+    - Integré el acceso `📊 Reportes Analíticos` en el sidebar lateral y en `transaction_list.html`.
+  - **Calidad y Documentación:**
+    - Agregadas **4 pruebas automatizadas** en `transactions/tests/test_scrum_151_analytics.py`.
+    - Suite global completa: **770/770 tests OK** y compilación Sphinx HTML con `transactions.analytics` exitosa.
+    - Documentación técnica en `docs/documentacion/SCRUM-151.md` y actualización de `RESOLUCION_TAREAS_IA.md` y `TAREAS.md`.
+
+---
+
+## Felipe Rivas — 03/12/2026 — Codex
+
+**Contexto:** Sprint 6 — Informe Final del Proyecto y compilación Sphinx (SCRUM-154)
+
+**Resumen:**
+- Elaboré el borrador formal del Informe Final en `docs/documentacion/Proyecto/EQUIPO_08_A_INF_01.md`, preparado para incorporar la carátula institucional y exportarse a PDF. El documento cubre las secciones solicitadas por la guía: introducción, perfiles del equipo, proceso, oportunidades de mejora, lecciones aprendidas, experiencias relevantes, contraste con los requerimientos de IS1 y conclusiones.
+- Fundamenté el proceso en Scrum, Jira y Git Flow a partir de las evidencias disponibles en el repositorio: ramas de funcionalidades, `develop`, hotfixes, documentación de tareas y pruebas.
+- Corregí el docstring de `apps/cash/forms.py` para eliminar una advertencia de reStructuredText durante la generación con Sphinx.
+## Mauricio González — 03/12/2026 — Antigravity
+
+**Contexto:** Sprint 6 / Inteligencia Financiera — Tablero interactivo de control de ganancias y evolución de tasas (SCRUM-152)
+
+**Resumen:**
+- Completé el tablero gerencial interactivo de inteligencia financiera conectado al motor analítico de `SCRUM-151`:
+  - **Backend (`transactions/analytics.py`, `transactions/views.py`, `transactions/urls.py`):**
+    - Incorporé soporte del parámetro `rate_pair` y `available_rate_pairs` en `TransactionAnalyticsService` para filtrar dinámicamente la serie histórica `rate_evolution`.
+    - Creé `ProfitDashboardView` en `/transactions/dashboard/profits/` (`transactions:dashboard_profits`) restringida por RBAC (`admin`, `operator`).
+  - **Frontend Chart.js (`templates/transactions/dashboard_profits.html`, `templates/base.html`, `templates/transactions/analytics_report.html`):**
+    - Construí el tablero responsivo con 4 KPIs dinámicos y 5 gráficos Chart.js v4.4.7: tendencia de utilidades netas (`Spread + Comisiones`), volumen diario operado, evolución histórica de tasas (`Compra`, `Venta` y `Spread`), utilidad por segmento y rentabilidad por sucursal/caja/canal.
+    - Añadí actualización reactiva por `fetch()` sobre `/transactions/api/analytics/`, sincronización automática de botones de exportación `CSV`/`PDF` y enlace `📈 Tablero de Ganancias` en el sidebar.
+  - **Calidad y Documentación:**
+    - Agregadas **3 pruebas automatizadas** en `transactions/tests/test_scrum_152_dashboard_profits.py`.
+    - Suite global completa: **862/862 tests OK** y compilación Sphinx HTML exitosa.
+    - Documentación técnica en `docs/documentacion/SCRUM-152.md` y actualización de `RESOLUCION_TAREAS_IA.md` y `TAREAS.md`.

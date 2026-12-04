@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load currency_filters %}
+{% load currency_filters auth_tags %}
 
 {% block title %}Registro de Transacciones — Global Exchange{% endblock %}
 
@@ -19,9 +19,16 @@
                 {% endif %}
             </p>
         </div>
-        <a href="{% url 'rates:rate_calculator' %}" class="btn btn-primary">
-            🧮 Nueva Cotización
-        </a>
+        <div style="display: flex; gap: 0.65rem; flex-wrap: wrap;">
+            {% if user|has_any_role:"admin,operator" %}
+                <a href="{% url 'transactions:analytics_report' %}" class="btn btn-secondary">
+                    📊 Reporte Analítico
+                </a>
+            {% endif %}
+            <a href="{% url 'rates:rate_calculator' %}" class="btn btn-primary">
+                🧮 Nueva Cotización
+            </a>
+        </div>
     </div>
 
     <!-- KPIs Bar -->
@@ -121,6 +128,9 @@
                                     <a href="{% url 'transactions:detail' pk=tx.pk %}" style="color: var(--primary); text-decoration: none;">
                                         {{ tx.codigo_referencia }}
                                     </a>
+                                    <div style="font-size: 0.75rem; font-weight: 500; color: var(--text-muted); margin-top: 0.15rem;">
+                                        {{ tx.cliente.nombre }}{% if tx.usuario %} · {{ tx.usuario.username }}{% endif %}
+                                    </div>
                                 </td>
                                 <td style="padding: 0.875rem 1rem;">
                                     <span class="badge {% if tx.tipo_operacion == 'COMPRA' %}badge-min{% else %}badge-may{% endif %}" style="font-size: 0.7rem;">
@@ -131,10 +141,10 @@
                                     {{ tx.base_currency.code }}/{{ tx.target_currency.code }}
                                 </td>
                                 <td style="padding: 0.875rem 1rem;">
-                                    {{ tx.monto_origen|floatformat:2 }} {{ tx.moneda_origen.code }}
+                                    {{ tx.monto_origen|format_currency:tx.moneda_origen }}
                                 </td>
                                 <td style="padding: 0.875rem 1rem; font-weight: 700; color: var(--success);">
-                                    {{ tx.monto_destino|floatformat:2 }} {{ tx.moneda_destino.code }}
+                                    {{ tx.monto_destino|format_currency:tx.moneda_destino }}
                                 </td>
                                 <td style="padding: 0.875rem 1rem;">
                                     {{ tx.tasa_neta|format_rate:tx.target_currency.decimal_places }}

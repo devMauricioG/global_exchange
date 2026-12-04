@@ -1097,7 +1097,8 @@ class SeedDataCommandTests(TestCase):
         from django.core.management import call_command
         from payments.models import EntidadFinanciera, PaymentMethod, ReceivingMethod
         from rates.models import Currency, ExchangeRate, OperationLimit, SegmentCommission
-        from transactions.models import Transaction
+        from transactions.models import KioskTotem, Transaction
+        from apps.cash.models import CashRegister, CashShift, ShiftStatus
 
         out = io.StringIO()
         call_command('seed_data', stdout=out)
@@ -1108,6 +1109,7 @@ class SeedDataCommandTests(TestCase):
         # 1. Usuarios y roles
         self.assertTrue(User.objects.filter(username='admin', is_superuser=True).exists())
         self.assertTrue(User.objects.filter(username='operador', is_staff=True).exists())
+        self.assertTrue(User.objects.filter(username='cajero_turno', groups__name='cajero').exists())
         self.assertTrue(User.objects.filter(username='cliente_minorista').exists())
         self.assertTrue(User.objects.filter(username='cliente_vip').exists())
 
@@ -1140,6 +1142,14 @@ class SeedDataCommandTests(TestCase):
         self.assertEqual(Transaction.objects.filter(estado=Transaction.Estado.PENDIENTE).count(), 1)
         self.assertEqual(Transaction.objects.filter(estado=Transaction.Estado.CANCELADA).count(), 1)
 
+        # 10. Cajas, tótem y turno abierto con fondos por divisa
+        self.assertEqual(CashRegister.objects.filter(register_code__in=['CAJA-01', 'CAJA-02']).count(), 2)
+        self.assertTrue(KioskTotem.objects.filter(codigo='TOTEM-01').exists())
+        shift = CashShift.objects.get(cash_register__register_code='CAJA-01', status=ShiftStatus.OPEN)
+        self.assertEqual(shift.cashier.username, 'cajero_turno')
+        self.assertEqual(shift.initial_balances_json, {'PYG': '5000000.0000', 'USD': '1000.0000', 'EUR': '750.0000'})
+        self.assertEqual(shift.movements.count(), 3)
+
     def test_seed_data_idempotency(self):
         """Valida que ejecutar seed_data múltiples veces sea idempotente y no duplique registros."""
         import io
@@ -1147,6 +1157,7 @@ class SeedDataCommandTests(TestCase):
         from payments.models import EntidadFinanciera
         from rates.models import Currency, SegmentCommission
         from transactions.models import Transaction
+        from apps.cash.models import CashShift, ShiftStatus
 
         out1 = io.StringIO()
         call_command('seed_data', stdout=out1)
@@ -1159,6 +1170,7 @@ class SeedDataCommandTests(TestCase):
         self.assertEqual(SegmentCommission.objects.count(), 4)
         self.assertEqual(EntidadFinanciera.objects.count(), 13)
         self.assertEqual(Transaction.objects.count(), 5)
+        self.assertEqual(CashShift.objects.filter(status=ShiftStatus.OPEN).count(), 1)
 
     def test_seed_data_reset_option(self):
         """Valida que la opción --reset limpie las entidades transaccionales antes de sembrar."""

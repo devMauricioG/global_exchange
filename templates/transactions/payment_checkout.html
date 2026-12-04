@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load currency_filters %}
 
 {% block title %}Checkout de Pago: {{ transaction.codigo_referencia }} — Global Exchange{% endblock %}
 
@@ -70,7 +71,7 @@
                     Monto Total a Entregar / Pagar
                 </div>
                 <div style="font-size: 2rem; font-weight: 800; color: var(--primary); letter-spacing: -0.02em;">
-                    {{ transaction.monto_origen|floatformat:2 }} <span style="font-size: 1.25rem; font-weight: 700; color: var(--text-main);">{{ transaction.moneda_origen.code }}</span>
+                    {{ transaction.monto_origen|format_currency:transaction.moneda_origen }}
                 </div>
                 <div style="font-size: 0.85rem; color: var(--text-subtle); margin-top: 0.25rem;">
                     Moneda de Pago: {{ transaction.moneda_origen.name }}
@@ -85,11 +86,11 @@
                 </div>
                 <div style="display: flex; justify-content: space-between; padding-bottom: 0.5rem; border-bottom: 1px dashed var(--border-color);">
                     <span style="color: var(--text-muted);">Comisión de Operación:</span>
-                    <strong style="color: var(--text-main);">{{ transaction.monto_comision|floatformat:2 }} {{ transaction.moneda_origen.code }}</strong>
+                    <strong style="color: var(--text-main);">{{ transaction.monto_comision|format_currency:transaction.moneda_origen }}</strong>
                 </div>
                 <div style="display: flex; justify-content: space-between; padding-bottom: 0.5rem; border-bottom: 1px dashed var(--border-color);">
                     <span style="color: var(--text-muted);">Monto Neto a Recibir:</span>
-                    <strong style="color: var(--success); font-weight: 700; font-size: 1.05rem;">{{ transaction.monto_destino|floatformat:2 }} {{ transaction.moneda_destino.code }}</strong>
+                    <strong style="color: var(--success); font-weight: 700; font-size: 1.05rem;">{{ transaction.monto_destino|format_currency:transaction.moneda_destino }}</strong>
                 </div>
                 <div style="display: flex; justify-content: space-between; padding-bottom: 0.5rem; border-bottom: 1px dashed var(--border-color);">
                     <span style="color: var(--text-muted);">Destino de Acreditación:</span>
@@ -138,7 +139,7 @@
                     {% csrf_token %}
                     <button type="submit" class="btn btn-primary" id="btnStripePay" style="width: 100%; padding: 0.85rem 1.25rem; font-weight: 800; font-size: 1rem; background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%); border: none; box-shadow: 0 4px 14px rgba(99, 102, 241, 0.4); display: flex; align-items: center; justify-content: center; gap: 0.5rem; transition: transform 0.15s ease;">
                         <span>💳</span>
-                        <span>Pagar {{ transaction.monto_origen|floatformat:2 }} {{ transaction.moneda_origen.code }} con Stripe</span>
+                        <span>Pagar {{ transaction.monto_origen|format_currency:transaction.moneda_origen }} con Stripe</span>
                         <span>→</span>
                     </button>
                 </form>
@@ -238,7 +239,7 @@
         </div>
 
         <p style="font-size: 0.875rem; color: var(--text-muted); margin-bottom: 1.25rem;">
-            Ingresá el número de comprobante o código de transferencia emitido por tu banco para conciliar automáticamente el pago de <strong>{{ transaction.monto_origen|floatformat:2 }} {{ transaction.moneda_origen.code }}</strong>.
+            Ingresá el número de comprobante o código de transferencia emitido por tu banco para conciliar automáticamente el pago de <strong>{{ transaction.monto_origen|format_currency:transaction.moneda_origen }}</strong>.
         </p>
 
         <form method="post" action="{% url 'transactions:payment-checkout' pk=transaction.pk %}" id="sipapConfirmForm">
@@ -315,7 +316,7 @@
         </div>
 
         <p style="font-size: 0.875rem; color: var(--text-muted); margin-bottom: 1.25rem;">
-            Esta herramienta genera una transferencia SIPAP simulada en la base de datos por el importe exacto de <strong>{{ transaction.monto_origen|floatformat:2 }} {{ transaction.moneda_origen.code }}</strong> y ejecuta la conciliación automática inmediata.
+            Esta herramienta genera una transferencia SIPAP simulada en la base de datos por el importe exacto de <strong>{{ transaction.monto_origen|format_currency:transaction.moneda_origen }}</strong> y ejecuta la conciliación automática inmediata.
         </p>
 
         <form method="post" action="{% url 'transactions:payment-checkout' pk=transaction.pk %}">
@@ -329,7 +330,7 @@
             <div style="background: rgba(15, 23, 42, 0.5); border: 1px solid var(--border-color); border-radius: 0.5rem; padding: 0.85rem; font-size: 0.85rem; margin-bottom: 1.5rem;">
                 <div style="display: flex; justify-content: space-between; margin-bottom: 0.35rem;">
                     <span style="color: var(--text-muted);">Monto a simular:</span>
-                    <strong style="color: var(--text-main);">{{ transaction.monto_origen|floatformat:2 }} {{ transaction.moneda_origen.code }}</strong>
+                    <strong style="color: var(--text-main);">{{ transaction.monto_origen|format_currency:transaction.moneda_origen }}</strong>
                 </div>
                 <div style="display: flex; justify-content: space-between;">
                     <span style="color: var(--text-muted);">Transacción destino:</span>

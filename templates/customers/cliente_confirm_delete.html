@@ -193,11 +193,19 @@
         <!-- Card Header -->
         <div class="delete-card-header">
             <div class="danger-icon-wrapper">⚠️</div>
-            <h1>¿Eliminar este cliente?</h1>
-            <p>
-                Esta acción eliminará de forma <strong style="color: #f87171;">permanente</strong> al cliente
-                seleccionado y no se puede deshacer.
-            </p>
+            {% if has_linked_records %}
+                <h1>¿Inactivar este cliente?</h1>
+                <p>
+                    Este cliente posee registros vinculados. Se ejecutará una <strong style="color: #fbbf24;">baja lógica segura</strong>
+                    (<code>is_active = False</code>) preservando su historial.
+                </p>
+            {% else %}
+                <h1>¿Eliminar este cliente?</h1>
+                <p>
+                    Esta acción eliminará de forma <strong style="color: #f87171;">permanente</strong> al cliente
+                    seleccionado y no se puede deshacer.
+                </p>
+            {% endif %}
         </div>
 
         <!-- Card Body -->
@@ -224,16 +232,28 @@
 
             <!-- Warning Note -->
             <div class="warning-note">
-                ⚡ <span><strong>Advertencia:</strong> Todos los datos y relaciones asociadas a este cliente serán eliminados permanentemente del sistema.</span>
+                {% if has_linked_records %}
+                    🛡️ <span><strong>Baja Lógica Segura:</strong> El cliente tiene
+                    {% if linked_transactions_count %}<strong>{{ linked_transactions_count }}</strong> transacción(es){% endif %}
+                    {% if linked_accounts_count %}{% if linked_transactions_count %}, {% endif %}<strong>{{ linked_accounts_count }}</strong> cuenta(s)/medio(s){% endif %}
+                    {% if linked_assignments_count %}{% if linked_transactions_count or linked_accounts_count %}, {% endif %}<strong>{{ linked_assignments_count }}</strong> usuario(s) asignado(s){% endif %}.
+                    Para evitar errores de integridad referencial, el cliente será marcado como <strong>Inactivo</strong>.</span>
+                {% else %}
+                    ⚡ <span><strong>Advertencia:</strong> Este cliente no posee registros vinculados y será eliminado permanentemente del sistema.</span>
+                {% endif %}
             </div>
 
             <!-- Form with Actions -->
-            <form method="post">
+            <form method="post" id="deleteCustomerForm">
                 {% csrf_token %}
                 <div class="delete-actions">
                     <a href="{% url 'customers:cliente-detail' cliente.pk %}" class="btn btn-secondary">Cancelar</a>
                     <button type="submit" class="btn btn-danger" id="confirmDeleteBtn">
-                        🗑️ Sí, Eliminar Cliente
+                        {% if has_linked_records %}
+                            🚫 Confirmar Baja Lógica
+                        {% else %}
+                            🗑️ Sí, Eliminar Cliente
+                        {% endif %}
                     </button>
                 </div>
             </form>
@@ -244,11 +264,12 @@
 
 <script>
 (function () {
+    var form = document.getElementById('deleteCustomerForm');
     var btn = document.getElementById('confirmDeleteBtn');
-    if (btn) {
-        btn.addEventListener('click', function() {
+    if (form && btn) {
+        form.addEventListener('submit', function() {
             btn.disabled = true;
-            btn.textContent = '⏳ Eliminando...';
+            btn.textContent = '⏳ Procesando...';
         });
     }
 })();

@@ -1,0 +1,426 @@
+{% extends "base.html" %}
+{% load currency_filters %}
+
+{% block title %}Reportes Analíticos y Rentabilidad — Global Exchange{% endblock %}
+
+{% block extra_head %}
+<style>
+    .analytics-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
+        flex-wrap: wrap;
+        gap: 1rem;
+        margin-bottom: 1.5rem;
+    }
+    .analytics-header h1 {
+        font-size: 1.75rem;
+        font-weight: 800;
+        letter-spacing: -0.025em;
+        margin: 0;
+    }
+    .analytics-header p {
+        color: var(--text-muted);
+        margin-top: 0.25rem;
+        font-size: 0.92rem;
+    }
+    .export-actions {
+        display: flex;
+        gap: 0.65rem;
+        flex-wrap: wrap;
+    }
+    .filter-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+        gap: 0.85rem;
+        align-items: end;
+    }
+    .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 1rem;
+        margin-bottom: 1.5rem;
+    }
+    .kpi-card {
+        background: linear-gradient(145deg, var(--bg-card), #111b2d);
+        border: 1px solid var(--border-color);
+        border-radius: 0.9rem;
+        padding: 1.15rem 1.25rem;
+        border-left: 4px solid var(--primary);
+    }
+    .kpi-card.spread { border-left-color: #10b981; }
+    .kpi-card.comm { border-left-color: #6366f1; }
+    .kpi-card.profit { border-left-color: #f59e0b; }
+    .kpi-label {
+        font-size: 0.74rem;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--text-muted);
+        font-weight: 700;
+    }
+    .kpi-value {
+        font-size: 1.55rem;
+        font-weight: 800;
+        color: var(--text-main);
+        margin-top: 0.35rem;
+    }
+    .kpi-sub {
+        font-size: 0.78rem;
+        color: var(--text-subtle);
+        margin-top: 0.3rem;
+    }
+    .analytics-section {
+        margin-bottom: 1.5rem;
+    }
+    .analytics-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.875rem;
+    }
+    .analytics-table th {
+        text-align: left;
+        padding: 0.7rem 0.6rem;
+        border-bottom: 1px solid var(--border-color);
+        color: var(--text-muted);
+        font-size: 0.74rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+    }
+    .analytics-table td {
+        padding: 0.75rem 0.6rem;
+        border-bottom: 1px solid rgba(51, 65, 85, 0.55);
+        color: var(--text-main);
+    }
+    .analytics-table th.num, .analytics-table td.num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+    }
+    .grid-2col {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+        gap: 1.25rem;
+        margin-bottom: 1.5rem;
+    }
+    @media (max-width: 600px) {
+        .grid-2col { grid-template-columns: 1fr; }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div style="max-width: 1320px; margin: 0 auto;">
+    <div class="analytics-header">
+        <div>
+            <h1>📊 Reportes Analíticos y Rentabilidad Cambiaria</h1>
+            <p>Volumen operado, margen de spread obtenido y comisiones por segmento con filtros temporales y exportación (SCRUM-151).</p>
+        </div>
+        <div class="export-actions">
+            <a href="{% url 'transactions:dashboard_profits' %}{% if query_string %}?{{ query_string }}{% endif %}" class="btn btn-secondary">
+                📈 Tablero Gráfico
+            </a>
+            <a href="{% url 'transactions:analytics_export_csv' %}{% if query_string %}?{{ query_string }}{% endif %}" class="btn btn-secondary">
+                ⬇️ Exportar CSV
+            </a>
+            <a href="{% url 'transactions:analytics_export_pdf' %}{% if query_string %}?{{ query_string }}{% endif %}" class="btn btn-primary">
+                📄 Exportar PDF
+            </a>
+        </div>
+    </div>
+
+    <!-- Filtros -->
+    <div class="card analytics-section">
+        <form method="get" action="." class="filter-grid">
+            <div>
+                <label class="form-label" for="id_period">Período rápido</label>
+                <select id="id_period" name="period" class="filter-select">
+                    {% for val, label in filter_options.period_options %}
+                        <option value="{{ val }}" {% if filters.period == val %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                    {% if filters.period == 'custom' %}
+                        <option value="custom" selected>Rango personalizado</option>
+                    {% endif %}
+                </select>
+            </div>
+            <div>
+                <label class="form-label" for="id_fecha_desde">Desde</label>
+                <input id="id_fecha_desde" type="date" name="fecha_desde" value="{{ filters.fecha_desde }}" class="filter-input">
+            </div>
+            <div>
+                <label class="form-label" for="id_fecha_hasta">Hasta</label>
+                <input id="id_fecha_hasta" type="date" name="fecha_hasta" value="{{ filters.fecha_hasta }}" class="filter-input">
+            </div>
+            <div>
+                <label class="form-label" for="id_moneda">Divisa</label>
+                <select id="id_moneda" name="moneda" class="filter-select">
+                    <option value="">Todas las divisas</option>
+                    {% for c in filter_options.currencies %}
+                        <option value="{{ c.code }}" {% if filters.moneda == c.code %}selected{% endif %}>{{ c.code }} — {{ c.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="form-label" for="id_segmento">Segmento</label>
+                <select id="id_segmento" name="segmento" class="filter-select">
+                    <option value="">Todos los segmentos</option>
+                    {% for seg_code, seg_name in filter_options.segments %}
+                        <option value="{{ seg_code }}" {% if filters.segmento == seg_code %}selected{% endif %}>{{ seg_name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="form-label" for="id_tipo_operacion">Operación</label>
+                <select id="id_tipo_operacion" name="tipo_operacion" class="filter-select">
+                    <option value="">Compra y Venta</option>
+                    {% for t_code, t_name in filter_options.operation_types %}
+                        <option value="{{ t_code }}" {% if filters.tipo_operacion == t_code %}selected{% endif %}>{{ t_name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="form-label" for="id_sucursal">Sucursal / Canal</label>
+                <select id="id_sucursal" name="sucursal" class="filter-select">
+                    <option value="">Todas</option>
+                    <option value="ONLINE" {% if filters.sucursal == 'ONLINE' %}selected{% endif %}>Canal Online / Digital</option>
+                    {% for b_name in filter_options.branches %}
+                        <option value="{{ b_name }}" {% if filters.sucursal == b_name %}selected{% endif %}>{{ b_name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="form-label" for="id_caja_id">Caja</label>
+                <select id="id_caja_id" name="caja_id" class="filter-select">
+                    <option value="">Todas</option>
+                    <option value="ONLINE" {% if filters.caja_id == 'ONLINE' %}selected{% endif %}>Sin caja (Online)</option>
+                    {% for reg in filter_options.registers %}
+                        <option value="{{ reg.id }}" {% if filters.caja_id == reg.id|stringformat:'s' %}selected{% endif %}>{{ reg.register_code }} ({{ reg.branch_name }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="form-label" for="id_estado">Estado</label>
+                <select id="id_estado" name="estado" class="filter-select">
+                    {% for st_code, st_label in filter_options.statuses %}
+                        <option value="{{ st_code }}" {% if filters.estado == st_code %}selected{% endif %}>{{ st_label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div style="display: flex; gap: 0.5rem;">
+                <button type="submit" class="btn btn-primary" style="flex: 1;">Aplicar</button>
+                <a href="{% url 'transactions:analytics_report' %}" class="btn btn-secondary">Limpiar</a>
+            </div>
+        </form>
+    </div>
+
+    <!-- KPIs Financieros -->
+    <section class="kpi-grid" aria-label="KPIs de rentabilidad cambiaria">
+        <article class="kpi-card">
+            <div class="kpi-label">Volumen Operado (PYG)</div>
+            <div class="kpi-value">{{ kpis.total_volume_pyg|format_currency:pyg_currency }}</div>
+            <div class="kpi-sub">{{ kpis.analyzed_count }} operaciones ({{ kpis.buy_count }} compra / {{ kpis.sell_count }} venta)</div>
+        </article>
+        <article class="kpi-card spread">
+            <div class="kpi-label">Ganancia Bruta por Spread</div>
+            <div class="kpi-value" style="color: #34d399;">{{ kpis.total_spread_gain_pyg|format_currency:pyg_currency }}</div>
+            <div class="kpi-sub">Margen diferencial neto sobre tasa media</div>
+        </article>
+        <article class="kpi-card comm">
+            <div class="kpi-label">Comisiones por Segmento</div>
+            <div class="kpi-value" style="color: #a5b4fc;">{{ kpis.total_commission_pyg|format_currency:pyg_currency }}</div>
+            <div class="kpi-sub">Ticket promedio: {{ kpis.avg_ticket_pyg|format_currency:pyg_currency }}</div>
+        </article>
+        <article class="kpi-card profit">
+            <div class="kpi-label">Rentabilidad Total Neta</div>
+            <div class="kpi-value" style="color: #fbbf24;">{{ kpis.total_profit_pyg|format_currency:pyg_currency }}</div>
+            <div class="kpi-sub">Margen sobre volumen: {{ kpis.profit_margin_pct|format_number:2 }}% · Completadas: {{ kpis.completed_count }} / Pend.: {{ kpis.pending_count }}</div>
+        </article>
+    </section>
+
+    <!-- Rentabilidad por Segmento -->
+    <div class="card analytics-section">
+        <div class="card-header">
+            <h2 class="card-title">🏷️ Volumen, Spread y Comisiones por Segmento de Cliente</h2>
+        </div>
+        <div style="overflow-x: auto;">
+            <table class="analytics-table">
+                <thead>
+                    <tr>
+                        <th>Segmento</th>
+                        <th class="num">Operaciones</th>
+                        <th class="num">Part. %</th>
+                        <th class="num">Volumen Operado (PYG)</th>
+                        <th class="num">Ganancia Spread (PYG)</th>
+                        <th class="num">Comisiones (PYG)</th>
+                        <th class="num">Utilidad Total (PYG)</th>
+                        <th class="num">Ticket Promedio</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for seg in by_segment %}
+                    <tr>
+                        <td>
+                            <span class="badge badge-{{ seg.segment_code|lower }}">{{ seg.segment_label }}</span>
+                        </td>
+                        <td class="num">{{ seg.tx_count }}</td>
+                        <td class="num">{{ seg.share_pct|format_number:2 }}%</td>
+                        <td class="num"><strong>{{ seg.volume_pyg|format_currency:pyg_currency }}</strong></td>
+                        <td class="num" style="color: #34d399;">{{ seg.spread_gain_pyg|format_currency:pyg_currency }}</td>
+                        <td class="num" style="color: #a5b4fc;">{{ seg.commission_pyg|format_currency:pyg_currency }}</td>
+                        <td class="num" style="color: #fbbf24; font-weight: 700;">{{ seg.total_profit_pyg|format_currency:pyg_currency }}</td>
+                        <td class="num">{{ seg.avg_ticket_pyg|format_currency:pyg_currency }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Pares y Sucursales -->
+    <div class="grid-2col">
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">💱 Rentabilidad por Par de Divisas</h2>
+            </div>
+            <div style="overflow-x: auto;">
+                <table class="analytics-table">
+                    <thead>
+                        <tr>
+                            <th>Par</th>
+                            <th class="num">Ops (C/V)</th>
+                            <th class="num">Volumen Base</th>
+                            <th class="num">Volumen PYG</th>
+                            <th class="num">Utilidad PYG</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for pair in by_currency_pair %}
+                        <tr>
+                            <td><strong>{{ pair.pair }}</strong></td>
+                            <td class="num">{{ pair.tx_count }} ({{ pair.buy_count }}/{{ pair.sell_count }})</td>
+                            <td class="num">{{ pair.native_base_volume|format_currency:pair.base_currency }}</td>
+                            <td class="num">{{ pair.volume_pyg|format_currency:pyg_currency }}</td>
+                            <td class="num" style="color: #34d399; font-weight: 700;">{{ pair.total_profit_pyg|format_currency:pyg_currency }}</td>
+                        </tr>
+                        {% empty %}
+                        <tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">Sin operaciones para el filtro seleccionado.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">🏦 Desglose por Sucursal / Caja / Canal</h2>
+            </div>
+            <div style="overflow-x: auto;">
+                <table class="analytics-table">
+                    <thead>
+                        <tr>
+                            <th>Sucursal / Canal</th>
+                            <th>Caja / Pasarela</th>
+                            <th class="num">Ops</th>
+                            <th class="num">Volumen PYG</th>
+                            <th class="num">Utilidad PYG</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for br in by_branch %}
+                        <tr>
+                            <td><strong>{{ br.branch_label }}</strong></td>
+                            <td><code>{{ br.register_code }}</code></td>
+                            <td class="num">{{ br.tx_count }}</td>
+                            <td class="num">{{ br.volume_pyg|format_currency:pyg_currency }}</td>
+                            <td class="num" style="color: #fbbf24; font-weight: 700;">{{ br.total_profit_pyg|format_currency:pyg_currency }}</td>
+                        </tr>
+                        {% empty %}
+                        <tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">Sin actividad en cajas o canal online para este filtro.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Serie temporal diaria -->
+    <div class="card analytics-section">
+        <div class="card-header">
+            <h2 class="card-title">📅 Serie Temporal Diaria de Volumen y Ganancias</h2>
+        </div>
+        <div style="overflow-x: auto;">
+            <table class="analytics-table">
+                <thead>
+                    <tr>
+                        <th>Fecha</th>
+                        <th class="num">Operaciones</th>
+                        <th class="num">Volumen (PYG)</th>
+                        <th class="num">Spread (PYG)</th>
+                        <th class="num">Comisiones (PYG)</th>
+                        <th class="num">Utilidad Total (PYG)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for day in daily_series %}
+                    <tr>
+                        <td><strong>{{ day.label }}</strong></td>
+                        <td class="num">{{ day.tx_count }}</td>
+                        <td class="num">{{ day.volume_pyg|format_currency:pyg_currency }}</td>
+                        <td class="num" style="color: #34d399;">{{ day.spread_gain_pyg|format_currency:pyg_currency }}</td>
+                        <td class="num" style="color: #a5b4fc;">{{ day.commission_pyg|format_currency:pyg_currency }}</td>
+                        <td class="num" style="color: #fbbf24; font-weight: 700;">{{ day.total_profit_pyg|format_currency:pyg_currency }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">No hay registros diarios para mostrar.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Detalle de operaciones -->
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">🧾 Detalle de Operaciones Analizadas ({{ transactions_rows|length }})</h2>
+        </div>
+        <div style="overflow-x: auto;">
+            <table class="analytics-table">
+                <thead>
+                    <tr>
+                        <th>Referencia</th>
+                        <th>Fecha</th>
+                        <th>Cliente</th>
+                        <th>Seg.</th>
+                        <th>Par / Tipo</th>
+                        <th>Canal / Caja</th>
+                        <th class="num">Volumen PYG</th>
+                        <th class="num">Spread PYG</th>
+                        <th class="num">Comisión PYG</th>
+                        <th class="num">Utilidad Total</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in transactions_rows|slice:":100" %}
+                    <tr>
+                        <td>
+                            <a href="{% url 'transactions:detail' item.transaction.pk %}" style="color: var(--primary); font-weight: 700; text-decoration: none;">
+                                {{ item.transaction.codigo_referencia }}
+                            </a>
+                        </td>
+                        <td>{{ item.effective_at_display }}</td>
+                        <td>{{ item.transaction.cliente.nombre }}</td>
+                        <td><span class="badge badge-{{ item.segment_code|lower }}">{{ item.segment_code }}</span></td>
+                        <td>{{ item.pair }} · {{ item.transaction.tipo_operacion }}</td>
+                        <td>{{ item.channel_label }}</td>
+                        <td class="num">{{ item.volume_pyg|format_currency:pyg_currency }}</td>
+                        <td class="num" style="color: #34d399;">{{ item.spread_gain_pyg|format_currency:pyg_currency }}</td>
+                        <td class="num" style="color: #a5b4fc;">{{ item.commission_pyg|format_currency:pyg_currency }}</td>
+                        <td class="num" style="color: #fbbf24; font-weight: 700;">{{ item.total_profit_pyg|format_currency:pyg_currency }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="10" style="text-align: center; color: var(--text-muted); padding: 2rem;">No existen operaciones que coincidan con los filtros indicados.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

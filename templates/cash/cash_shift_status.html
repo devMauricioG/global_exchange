@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% load currency_filters %}
+
+{% block title %}Arqueo en Vivo — {{ shift.shift_number }}{% endblock %}
+
+{% block content %}
+<div style="max-width: 1100px; margin: 0 auto;">
+    <div style="margin-bottom: 1.25rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+        <a href="{% url 'cash:register_list' %}" style="color: var(--primary); text-decoration: none; font-size: 0.9rem;">
+            &larr; Volver a Cajas
+        </a>
+        <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+            <a href="{% url 'cash:shift_detail' shift.pk %}" class="btn" style="background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-color);">📄 Ficha del turno</a>
+            {% if shift.is_closed %}
+            <a href="{% url 'cash:shift_receipt' shift.pk %}" target="_blank" class="btn btn-primary">🧾 Acta de cierre</a>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="card" style="padding: 1.75rem; margin-bottom: 1.25rem;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 1rem;">
+            <div>
+                <h1 style="font-size: 1.5rem; font-weight: 800; color: var(--text-main); margin: 0 0 0.25rem;">📊 Arqueo Teórico en Vivo</h1>
+                <p style="color: var(--text-muted); font-size: 0.9rem; margin: 0;">
+                    Turno <strong>{{ shift.shift_number }}</strong> &bull; Caja <strong>{{ shift.cash_register.register_code }}</strong>
+                    &bull; Cajero <strong>{{ shift.cashier.username }}</strong> &bull; Apertura {{ shift.opened_at|date:"d/m/Y H:i" }}
+                </p>
+            </div>
+            <div style="text-align: right;">
+                <span id="shiftStatus" style="display: inline-block; padding: 0.25rem 0.75rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 800;
+                      {% if shift.is_open %}background: var(--success-bg); color: var(--success);{% elif shift.status == 'DISCREPANCY' %}background: var(--danger-bg); color: var(--danger);{% else %}background: rgba(148,163,184,.15); color: var(--text-muted);{% endif %}">
+                    {{ shift.get_status_display }}
+                </span>
+                <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 0.4rem;">
+                    {% if shift.is_open %}<span class="live-dot"></span>Actualización automática cada {{ refresh_seconds }} s &bull; {% endif %}
+                    Última: <span id="lastUpdate">{{ generated_at|date:"H:i:s" }}</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <p style="color: var(--text-muted); font-size: 0.85rem; margin: 0 0 0.75rem;">
+        Saldo teórico = fondo inicial + ingresos − egresos.
+        {% if shift.is_open %}El cajero no ve esta pantalla: cierra el turno con arqueo ciego.{% endif %}
+    </p>
+
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 1rem; margin-bottom: 1.25rem;">
+        {% for ln in lines %}
+        <div class="card live-card" data-currency="{{ ln.code }}" data-decimals="{{ ln.currency.decimals|default_if_none:2 }}" style="padding: 1.15rem;">
+            <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">{{ ln.code }} &bull; Saldo teórico</div>
+            <div style="font-size: 1.6rem; font-weight: 800; color: var(--text-main); margin: 0.25rem 0; font-variant-numeric: tabular-nums;">
+                <span data-k="expected_balance">{{ ln.expected_balance|format_number:ln.currency.decimals }}</span>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.25rem 0.75rem; font-size: 0.8rem; font-variant-numeric: tabular-nums;">
+                <span style="color: var(--text-muted);">Fondo inicial</span><span style="text-align: right;" data-k="initial_balance">{{ ln.initial_balance|format_number:ln.currency.decimals }}</span>
+                <span style="color: var(--text-muted);">Ingresos</span><span style="text-align: right; color: var(--success);" data-k="total_in">{{ ln.total_in|format_number:ln.currency.decimals }}</span>
+                <span style="color: var(--text-muted);">Egresos</span><span style="text-align: right; color: var(--danger);" data-k="total_out">{{ ln.total_out|format_number:ln.currency.decimals }}</span>
+                <span style="color: var(--text-muted);">Movimientos</span><span style="text-align: right;" data-k="movements_count">{{ ln.movements_count }}</span>
+                {% if shift.is_closed %}
+                <span style="color: var(--text-muted);">Declarado</span><span style="text-align: right;">{{ ln.counted_balance|format_number:ln.currency.decimals }}</span>
+                <span style="color: var(--text-muted);">Diferencia</span>
+                <span style="text-align: right; font-weight: 700; {% if ln.difference < 0 %}color: var(--danger);{% elif ln.difference > 0 %}color: var(--info);{% else %}color: var(--success);{% endif %}">
+                    {% if ln.difference == 0 %}Cuadrado{% else %}{{ ln.difference|format_number:ln.currency.decimals }}{% endif %}
+                </span>
+                {% endif %}
+            </div>
+        </div>
+        {% empty %}
+        <div class="card" style="padding: 1.25rem; color: var(--text-muted);">El turno no registra fondo inicial ni movimientos.</div>
+        {% endfor %}
+    </div>
+
+    {% if opening_adjustments %}
+    <div class="card" style="padding: 1rem 1.25rem; margin-bottom: 1.25rem; border-left: 4px solid var(--warning);">
+        <strong style="color: var(--text-main);">⚠️ Ajustes de apertura registrados ({{ opening_adjustments|length }})</strong>
+        <ul style="margin: 0.5rem 0 0; padding-left: 1.2rem; color: var(--text-muted); font-size: 0.85rem;">
+            {% for a in opening_adjustments %}
+            <li>{{ a.currency.code }} {{ a.difference|format_number:a.currency.decimals }} — {{ a.get_motivo_display }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+
+    <div class="card" style="padding: 1.25rem;">
+        <h3 style="font-size: 1.05rem; font-weight: 800; color: var(--text-main); margin: 0 0 0.75rem;">Últimos movimientos</h3>
+        <div style="overflow-x: auto;">
+            <table style="width: 100%; border-collapse: collapse; font-size: 0.82rem;">
+                <thead>
+                    <tr style="border-bottom: 1px solid var(--border-color); color: var(--text-muted); text-transform: uppercase; font-size: 0.72rem;">
+                        <th style="padding: 0.5rem; text-align: left;">Hora</th>
+                        <th style="padding: 0.5rem; text-align: left;">Tipo</th>
+                        <th style="padding: 0.5rem; text-align: left;">Concepto</th>
+                        <th style="padding: 0.5rem; text-align: right;">Monto</th>
+                    </tr>
+                </thead>
+                <tbody id="movementsBody">
+                    {% for m in recent_movements %}
+                    <tr style="border-bottom: 1px solid var(--border-color);">
+                        <td style="padding: 0.5rem; color: var(--text-muted);">{{ m.created_at|date:"H:i:s" }}</td>
+                        <td style="padding: 0.5rem;">{{ m.get_movement_type_display }}</td>
+                        <td style="padding: 0.5rem; color: var(--text-muted);">{{ m.concept }}</td>
+                        <td style="padding: 0.5rem; text-align: right; font-weight: 700; {% if m.flow == 'IN' %}color: var(--success);{% else %}color: var(--danger);{% endif %}">
+                            {% if m.flow == 'IN' %}+{% else %}−{% endif %}{{ m.currency.code }} {{ m.amount|format_number:m.currency.decimals }}
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="4" style="padding: 1rem; text-align: center; color: var(--text-muted);">Sin movimientos registrados.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<style>
+.live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--success); margin-right: 0.35rem; animation: livePulse 1.6s infinite; }
+@keyframes livePulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+</style>
+
+{% if shift.is_open %}
+<script>
+(function () {
+    var url = "{% url 'cash:api_shift_status' shift.pk %}";
+    function fmt(v, dec) {
+        return Number(v).toLocaleString('es-PY', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    }
+    function esc(s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+    function refresh() {
+        fetch(url, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
+            .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+            .then(function (data) {
+                if (!data.is_open) { window.location.reload(); return; }
+                var known = true;
+                data.summary.currencies.forEach(function (c) {
+                    var card = document.querySelector('.live-card[data-currency="' + c.currency + '"]');
+                    if (!card) { known = false; return; }
+                    var dec = parseInt(card.dataset.decimals || '2', 10);
+                    ['expected_balance', 'initial_balance', 'total_in', 'total_out'].forEach(function (k) {
+                        var el = card.querySelector('[data-k="' + k + '"]');
+                        if (el) el.textContent = fmt(c[k], dec);
+                    });
+                    card.querySelector('[data-k="movements_count"]').textContent = c.movements_count;
+                });
+                if (!known) { window.location.reload(); return; }
+                if (data.recent_movements.length) {
+                    document.getElementById('movementsBody').innerHTML = data.recent_movements.map(function (m) {
+                        var color = m.flow === 'IN' ? 'var(--success)' : 'var(--danger)';
+                        var sign = m.flow === 'IN' ? '+' : '−';
+                        return '<tr style="border-bottom: 1px solid var(--border-color);">' +
+                            '<td style="padding: 0.5rem; color: var(--text-muted);">' + new Date(m.created_at).toLocaleTimeString('es-PY') + '</td>' +
+                            '<td style="padding: 0.5rem;">' + esc(m.movement_type) + '</td>' +
+                            '<td style="padding: 0.5rem; color: var(--text-muted);">' + esc(m.concept) + '</td>' +
+                            '<td style="padding: 0.5rem; text-align: right; font-weight: 700; color: ' + color + ';">' +
+                            sign + esc(m.currency) + ' ' + fmt(m.amount, m.decimals) + '</td></tr>';
+                    }).join('');
+                }
+                document.getElementById('lastUpdate').textContent = new Date().toLocaleTimeString('es-PY');
+            })
+            .catch(function () {});
+    }
+    setInterval(refresh, {{ refresh_seconds }} * 1000);
+})();
+</script>
+{% endif %}
+{% endblock %}

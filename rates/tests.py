@@ -2032,6 +2032,12 @@ class CurrencyFiltersTemplateTagTest(TestCase):
             symbol='€',
             decimals=2,
         )
+        self.bhd = Currency.objects.create(
+            code='BHD',
+            name='Dinar Bareiní',
+            symbol='BD',
+            decimals=3,
+        )
 
     def test_format_currency_with_currency_model_pyg(self):
         """PYG no utiliza decimales y antepone el símbolo ₲."""
@@ -2048,6 +2054,10 @@ class CurrencyFiltersTemplateTagTest(TestCase):
 
         result_float = format_currency(1250.5, self.usd)
         self.assertEqual(result_float, '$ 1.250,50')
+
+    def test_format_currency_uses_decimals_configured_for_new_currency(self):
+        """Una moneda nueva respeta su precisión configurada sin reglas por código."""
+        self.assertEqual(format_currency(Decimal('1250.5'), self.bhd), 'BD 1.250,500')
 
     def test_format_currency_without_currency_object(self):
         """Sin objeto Currency utiliza 2 decimales por defecto sin símbolo."""

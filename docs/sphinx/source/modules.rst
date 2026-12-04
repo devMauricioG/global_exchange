@@ -9,4 +9,6 @@ global_exchange
    payments
    rates
    transactions
+   cash
+   invoicing
    config

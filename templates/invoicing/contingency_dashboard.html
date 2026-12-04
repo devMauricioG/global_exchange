@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% load currency_filters %}
+
+{% block title %}Contingencia Fiscal SIFEN — Global Exchange{% endblock %}
+
+{% block content %}
+<div class="container" style="max-width: 1200px; margin: 2rem auto; padding: 0 1rem;">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem;">
+        <div>
+            <h1 style="font-size: 1.75rem; font-weight: 800; color: var(--text-main); margin: 0;">
+                🧾 Protocolo de Contingencia Fiscal SIFEN
+            </h1>
+            <p style="color: var(--text-muted); margin-top: 0.25rem;">
+                Monitoreo y reintento diferido de facturas emitidas cuando la API real de FacturaSegura no responde (SCRUM-143).
+            </p>
+        </div>
+        <form method="post" action="{% url 'invoicing:contingency_sync_all' %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-primary" style="font-weight: 700; padding: 0.65rem 1.25rem;">
+                🔄 Procesar Cola de Reintentos Ahora
+            </button>
+        </form>
+    </div>
+
+    <!-- Tarjetas de resumen -->
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 1rem; margin-bottom: 1.5rem;">
+        <div class="card" style="padding: 1.15rem; border-left: 4px solid #d97706;">
+            <div style="font-size: 0.75rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700;">En Contingencia</div>
+            <div style="font-size: 1.8rem; font-weight: 800; color: #f59e0b;">{{ summary.contingency_total }}</div>
+        </div>
+        <div class="card" style="padding: 1.15rem; border-left: 4px solid #3b82f6;">
+            <div style="font-size: 0.75rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700;">Cola Pendiente</div>
+            <div style="font-size: 1.8rem; font-weight: 800; color: #60a5fa;">{{ summary.pending_count }}</div>
+        </div>
+        <div class="card" style="padding: 1.15rem; border-left: 4px solid #10b981;">
+            <div style="font-size: 0.75rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700;">Sincronizadas</div>
+            <div style="font-size: 1.8rem; font-weight: 800; color: #10b981;">{{ summary.synced_count }}</div>
+        </div>
+        <div class="card" style="padding: 1.15rem; border-left: 4px solid #ef4444;">
+            <div style="font-size: 0.75rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700;">Reintentos Agotados</div>
+            <div style="font-size: 1.8rem; font-weight: 800; color: #ef4444;">{{ summary.exhausted_count }}</div>
+        </div>
+    </div>
+
+    <!-- Tabla de Cola de Reintentos -->
+    <div class="card" style="padding: 1.25rem;">
+        <h2 style="font-size: 1.15rem; font-weight: 700; color: var(--text-main); margin-bottom: 1rem;">
+            📋 Cola Persistente de Sincronización SIFEN
+        </h2>
+        <div style="overflow-x: auto;">
+            <table style="width: 100%; border-collapse: collapse; font-size: 0.875rem;">
+                <thead>
+                    <tr style="border-bottom: 1px solid var(--border-color); color: var(--text-muted); text-align: left; text-transform: uppercase; font-size: 0.75rem;">
+                        <th style="padding: 0.65rem 0.5rem;">Factura</th>
+                        <th style="padding: 0.65rem 0.5rem;">Transacción</th>
+                        <th style="padding: 0.65rem 0.5rem;">Cliente</th>
+                        <th style="padding: 0.65rem 0.5rem;">Estado Cola</th>
+                        <th style="padding: 0.65rem 0.5rem;">Estado SIFEN</th>
+                        <th style="padding: 0.65rem 0.5rem;">Intentos</th>
+                        <th style="padding: 0.65rem 0.5rem;">Próximo Reintento</th>
+                        <th style="padding: 0.65rem 0.5rem;">Último Error</th>
+                        <th style="padding: 0.65rem 0.5rem; text-align: right;">Acciones</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for entry in queue_entries %}
+                    <tr style="border-bottom: 1px solid var(--border-color);">
+                        <td style="padding: 0.7rem 0.5rem; font-family: monospace; font-weight: 700;">
+                            {{ entry.factura.numero_factura }}
+                        </td>
+                        <td style="padding: 0.7rem 0.5rem;">
+                            <a href="{% url 'transactions:detail' entry.transaction.pk %}" style="color: var(--primary); font-weight: 700; text-decoration: none;">
+                                {{ entry.transaction.codigo_referencia }}
+                            </a>
+                        </td>
+                        <td style="padding: 0.7rem 0.5rem; color: var(--text-main);">
+                            {{ entry.transaction.cliente.nombre }}
+                        </td>
+                        <td style="padding: 0.7rem 0.5rem;">
+                            <span style="padding: 0.2rem 0.55rem; border-radius: 4px; font-weight: 700; font-size: 0.75rem;
+                                {% if entry.status == 'SINCRONIZADA' %}background: rgba(16,185,129,0.18); color: #10b981;
+                                {% elif entry.status == 'AGOTADA' %}background: rgba(239,68,68,0.18); color: #ef4444;
+                                {% else %}background: rgba(245,158,11,0.18); color: #f59e0b;{% endif %}">
+                                {{ entry.get_status_display }}
+                            </span>
+                        </td>
+                        <td style="padding: 0.7rem 0.5rem; color: var(--text-muted);">
+                            {{ entry.factura.get_estado_sifen_display }}
+                        </td>
+                        <td style="padding: 0.7rem 0.5rem;">
+                            {{ entry.attempts }} / {{ entry.max_attempts }}
+                        </td>
+                        <td style="padding: 0.7rem 0.5rem; color: var(--text-muted);">
+                            {{ entry.next_retry_at|date:"d/m/Y H:i" }}
+                        </td>
+                        <td style="padding: 0.7rem 0.5rem; color: var(--text-subtle); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{{ entry.last_error }}">
+                            {{ entry.last_error|default:"-" }}
+                        </td>
+                        <td style="padding: 0.7rem 0.5rem; text-align: right;">
+                            {% if entry.status != 'SINCRONIZADA' %}
+                            <button type="button" class="btn" onclick="retrySingleFactura('{% url 'invoicing:sync_sifen' entry.factura.pk %}')" style="padding: 0.3rem 0.65rem; font-size: 0.78rem; background: rgba(16,185,129,0.15); color: #10b981; border: 1px solid rgba(16,185,129,0.35);">
+                                🔄 Reintentar
+                            </button>
+                            {% else %}
+                            <a href="{% url 'invoicing:detail' entry.factura.pk %}" class="btn" style="padding: 0.3rem 0.65rem; font-size: 0.78rem; background: var(--bg-card-hover); color: var(--text-main);">
+                                Ver KuDE
+                            </a>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="9" style="padding: 2rem; text-align: center; color: var(--text-muted);">
+                            No hay facturas registradas en contingencia fiscal actualmente.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+    function retrySingleFactura(url) {
+        fetch(url, {
+            method: 'POST',
+            headers: {
+                'X-CSRFToken': '{{ csrf_token }}',
+                'X-Requested-With': 'XMLHttpRequest',
+            }
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                window.location.reload();
+            } else {
+                alert(data.error || 'La factura continúa pendiente de sincronización.');
+                window.location.reload();
+            }
+        })
+        .catch(() => alert('Error de comunicación al reintentar sincronización.'));
+    }
+</script>
+{% endblock %}

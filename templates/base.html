@@ -152,6 +152,12 @@
             border: 1px solid rgba(99, 102, 241, 0.4);
         }
 
+        .role-cajero {
+            background-color: rgba(56, 189, 248, 0.15);
+            color: #38bdf8;
+            border: 1px solid rgba(56, 189, 248, 0.4);
+        }
+
         .role-user {
             background-color: rgba(16, 185, 129, 0.15);
             color: #34d399;
@@ -871,22 +877,84 @@
         }
         /* ===== Fin Centro de Notificaciones ===== */
 
+        /* Sidebar principal (SCRUM-144) */
+        body {
+            padding-left: 17.5rem;
+            transition: padding-left 0.25s ease;
+        }
+
+        .navbar.sidebar {
+            position: fixed;
+            inset: 0 auto 0 0;
+            width: 17.5rem;
+            min-height: 100vh;
+            padding: 1.25rem 1rem;
+            display: flex;
+            flex-direction: column;
+            align-items: stretch;
+            justify-content: flex-start;
+            gap: 1.25rem;
+            overflow-y: auto;
+            border-right: 1px solid var(--border-color);
+            border-bottom: 0;
+            transition: width 0.25s ease, transform 0.25s ease;
+        }
+
+        .sidebar .nav-brand { padding: 0 .5rem; white-space: nowrap; }
+        .sidebar-toggle { margin-left: auto; }
+        .sidebar .menu-toggle { display: inline-flex; align-items: center; justify-content: center; }
+        .sidebar .nav-center { display: block; width: 100%; }
+        .sidebar .nav-menu { display: flex; flex-direction: column; align-items: stretch; gap: .2rem; }
+        .sidebar .nav-section { list-style: none; margin-top: .9rem; }
+        .sidebar .nav-section-title { display: block; padding: 0 .75rem .35rem; color: var(--text-subtle); font-size: .68rem; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; white-space: nowrap; }
+        .sidebar .nav-link { display: flex; width: 100%; padding: .6rem .75rem; white-space: nowrap; }
+        .sidebar .nav-link.active { border: 1px solid rgba(56, 189, 248, .35); }
+        .sidebar .nav-user-section { margin-top: auto; display: flex; flex-direction: column; align-items: stretch; gap: .65rem; padding-top: 1rem; border-top: 1px solid var(--border-color); }
+        .sidebar .active-customer-selector, .sidebar .customer-selector-btn { width: 100%; }
+        .sidebar .customer-dropdown-menu { left: 0; right: auto; bottom: calc(100% + 8px); top: auto; }
+        .sidebar .user-pill { justify-content: flex-start; margin: 0; }
+        .sidebar .role-badge { justify-content: center; }
+        .sidebar .notif-center { align-self: flex-start; }
+
+        body.sidebar-collapsed { padding-left: 4.75rem; }
+        body.sidebar-collapsed .navbar.sidebar { width: 4.75rem; overflow-x: hidden; }
+        body.sidebar-collapsed .nav-brand > span,
+        body.sidebar-collapsed .nav-section-title,
+        body.sidebar-collapsed .nav-link { font-size: 0; justify-content: center; }
+        body.sidebar-collapsed .nav-link { padding-left: .5rem; padding-right: .5rem; }
+        body.sidebar-collapsed .nav-user-section > :not(.notif-center),
+        body.sidebar-collapsed .sidebar .notif-center { display: none; }
+
+        .container { max-width: 1400px; }
+        .footer { margin-left: 0; }
+
+        @media (max-width: 880px) {
+            body, body.sidebar-collapsed { padding-left: 0; }
+            .navbar.sidebar, body.sidebar-collapsed .navbar.sidebar { width: 17.5rem; transform: translateX(-100%); }
+            body.sidebar-open .navbar.sidebar { transform: translateX(0); box-shadow: 12px 0 32px rgba(0, 0, 0, .35); }
+            .sidebar .nav-brand > span, .sidebar .nav-section-title, .sidebar .nav-link { font-size: inherit; justify-content: flex-start; }
+            .sidebar .nav-user-section > :not(.notif-center), .sidebar .notif-center { display: flex; }
+            .sidebar-toggle { position: fixed; left: 1rem; top: 1rem; z-index: 110; background: #0f172a; }
+            body.sidebar-open .sidebar-toggle { left: 14.5rem; }
+            .container { padding-top: 5rem; }
+        }
+
     </style>
     {% block extra_head %}{% endblock %}
 </head>
 <body>
-    <header class="navbar">
+    <header class="navbar sidebar" id="appSidebar">
         <a href="{% url 'home' %}" class="nav-brand">
             <div class="brand-logo">GE</div>
             <span>Global Exchange</span>
         </a>
 
-        <button class="menu-toggle" id="navMenuToggle" aria-label="Abrir Menú">☰</button>
+        <button class="menu-toggle sidebar-toggle" id="navMenuToggle" aria-label="Contraer menú" aria-controls="navCenter" aria-expanded="true">☰</button>
 
         <!-- Dynamic Main Navigation Menu based on JWT / Keycloak Roles -->
         <nav class="nav-center" id="navCenter">
             <ul class="nav-menu">
-                <!-- Opción Siempre Visible: Inicio -->
+                <!-- Inicio siempre visible -->
                 <li>
                     <a href="{% url 'home' %}" class="nav-link {% if request.path == '/' %}active{% endif %}">
                         🏠 Inicio
@@ -894,93 +962,51 @@
                 </li>
 
                 {% if user.is_authenticated %}
-                    <!-- Opción Visible para roles: Admin y Operator -->
-                    {% if is_operator or user|has_any_role:"admin,operator" %}
-                        <li>
-                            <a href="{% url 'customers:cliente-list' %}" class="nav-link {% if '/customers/' in request.path %}active{% endif %}">
-                                👥 Clientes
-                            </a>
-                        </li>
-                    {% endif %}
-
-                    <!-- Opción Visible para usuarios con cliente activo o roles privilegiados: Medios de Pago -->
+                    <li class="nav-section"><span class="nav-section-title">Operaciones</span></li>
                     {% if active_customer or is_operator %}
-                    <li>
-                        <a href="{% url 'payments:paymentmethod-list' %}" class="nav-link {% if '/payments/' in request.path and '/payments/acreditacion/' not in request.path %}active{% endif %}">
-                            💳 Medios de Pago
-                        </a>
-                    </li>
-
-                    <!-- Opción Visible para usuarios con cliente activo o roles privilegiados: Medios de Acreditación -->
-                    <li>
-                        <a href="{% url 'payments:receivingmethod-list' %}" class="nav-link {% if '/payments/acreditacion/' in request.path %}active{% endif %}">
-                            🏦 Medios de Acreditación
-                        </a>
-                    </li>
+                        <li>
+                            <a href="{% url 'transactions:list' %}" class="nav-link {% if '/transactions/' in request.path and '/transactions/reports/' not in request.path and '/transactions/dashboard/' not in request.path %}active{% endif %}">
+                                📑 Transacciones
+                            </a>
+                        </li>
+                        <li><a href="{% url 'payments:paymentmethod-list' %}" class="nav-link {% if '/payments/' in request.path and '/payments/acreditacion/' not in request.path %}active{% endif %}">💳 Medios de Pago</a></li>
+                        <li><a href="{% url 'payments:receivingmethod-list' %}" class="nav-link {% if '/payments/acreditacion/' in request.path %}active{% endif %}">🏦 Medios de Acreditación</a></li>
                     {% endif %}
 
-                    <!-- Opción Visible para usuarios autenticados: Cotizador de Tasas Netas -->
-                    <li>
-                        <a href="{% url 'rates:rate_calculator' %}" class="nav-link {% if '/rates/calculator/' in request.path %}active{% endif %}">
-                            🧮 Cotizador
-                        </a>
-                    </li>
-
-                    <li>
-                        <a href="{% url 'rates:alert_list' %}" class="nav-link {% if '/rates/alerts/' in request.path %}active{% endif %}">
-                            🔔 Alertas
-                        </a>
-                    </li>
-
-                    <li>
-                        <a href="{% url 'rates:dashboard' %}" class="nav-link {% if '/rates/dashboard/' in request.path %}active{% endif %}">
-                            📈 Cotizaciones
-                        </a>
-                    </li>
-
-                    <!-- Opción Visible para usuarios con cliente activo o roles privilegiados: Transacciones -->
-                    {% if active_customer or is_operator %}
-                    <li>
-                        <a href="{% url 'transactions:list' %}" class="nav-link {% if '/transactions/' in request.path %}active{% endif %}">
-                            📑 Transacciones
-                        </a>
-                    </li>
+                    <li class="nav-section"><span class="nav-section-title">Caja</span></li>
+                    {% if is_cajero or is_operator or user|has_any_role:"admin,operator,cajero" %}
+                        <li><a href="{% url 'cash:dashboard' %}" class="nav-link {% if '/cash/' in request.path %}active{% endif %}">💵 Cajas</a></li>
+                        <li><a href="{% url 'invoicing:contingency_dashboard' %}" class="nav-link {% if '/invoicing/contingencia/' in request.path %}active{% endif %}">🧾 Contingencia SIFEN</a></li>
                     {% endif %}
 
-                    <!-- Opción Visible para roles Admin y Operator: Comisiones y Límites -->
+                    <li class="nav-section"><span class="nav-section-title">Kiosko</span></li>
+                    <li><a href="{% url 'kiosk:home' %}" class="nav-link {% if '/kiosk/' in request.path %}active{% endif %}" title="Operaciones en efectivo en Kiosco Presencial">🏧 Kiosco Presencial</a></li>
+
+                    <li class="nav-section"><span class="nav-section-title">Cotizaciones</span></li>
+                    <li><a href="{% url 'rates:rate_calculator' %}" class="nav-link {% if '/rates/calculator/' in request.path %}active{% endif %}">🧮 Cotizador</a></li>
+                    <li><a href="{% url 'rates:dashboard' %}" class="nav-link {% if '/rates/dashboard/' in request.path %}active{% endif %}">📈 Cotizaciones</a></li>
+                    <li><a href="{% url 'rates:alert_list' %}" class="nav-link {% if '/rates/alerts/' in request.path %}active{% endif %}">🔔 Alertas</a></li>
                     {% if is_operator or user|has_any_role:"admin,operator" %}
-                        <li>
-                            <a href="{% url 'rates:commission_list' %}" class="nav-link {% if '/rates/commissions/' in request.path %}active{% endif %}">
-                                💱 Comisiones
-                            </a>
-                        </li>
-                        <li>
-                            <a href="{% url 'rates:limit_list' %}" class="nav-link {% if '/rates/limits/' in request.path %}active{% endif %}">
-                                🛡️ Límites
-                            </a>
-                        </li>
+                        <li><a href="{% url 'rates:commission_list' %}" class="nav-link {% if '/rates/commissions/' in request.path %}active{% endif %}">💱 Comisiones</a></li>
+                        <li><a href="{% url 'rates:limit_list' %}" class="nav-link {% if '/rates/limits/' in request.path %}active{% endif %}">🛡️ Límites</a></li>
                     {% endif %}
 
-                    <!-- Opción Exclusiva para rol: Admin -->
+                    <li class="nav-section"><span class="nav-section-title">Clientes</span></li>
+                    {% if is_operator or user|has_any_role:"admin,operator" %}
+                        <li><a href="{% url 'customers:cliente-list' %}" class="nav-link {% if '/customers/' in request.path %}active{% endif %}">👥 Clientes</a></li>
+                    {% endif %}
+
+                    <li class="nav-section"><span class="nav-section-title">Reportes y soporte</span></li>
+                    {% if is_operator or user|has_any_role:"admin,operator" %}
+                        <li><a href="{% url 'transactions:dashboard_profits' %}" class="nav-link {% if '/transactions/dashboard/profits/' in request.path %}active{% endif %}">📈 Tablero de Ganancias</a></li>
+                        <li><a href="{% url 'transactions:analytics_report' %}" class="nav-link {% if '/transactions/reports/' in request.path %}active{% endif %}">📊 Reportes Analíticos</a></li>
+                    {% endif %}
+                    <li><a href="{% url 'sphinx_docs' path='' %}" class="nav-link" target="_blank" rel="noopener">📚 Documentación</a></li>
                     {% if is_admin or user|has_role:"admin" %}
-                        <li>
-                            <a href="{% url 'admin:index' %}" class="nav-link {% if '/admin/' in request.path %}active{% endif %}">
-                                ⚙️ Panel Admin
-                            </a>
-                        </li>
+                        <li><a href="{% url 'admin:index' %}" class="nav-link {% if '/admin/' in request.path %}active{% endif %}">⚙️ Panel Admin</a></li>
                     {% endif %}
-                    
-                    <!-- Opción Visible para usuarios autenticados: Perfil y Documentación -->
                     <li>
-                        <a href="{% url 'authentication:profile' %}" class="nav-link {% if '/auth/profile/' in request.path %}active{% endif %}">
-                            👤 Perfil
-                        </a>
-                    </li>
-
-                    <li>
-                        <a href="{% url 'sphinx_docs' path='' %}" class="nav-link" target="_blank" rel="noopener">
-                            📚 Documentación
-                        </a>
+                        <a href="{% url 'authentication:profile' %}" class="nav-link {% if '/auth/profile/' in request.path %}active{% endif %}">👤 Perfil</a>
                     </li>
                 {% endif %}
             </ul>
@@ -1101,12 +1127,17 @@
     </footer>
 
     <script>
-        // Toggle para menú móvil
+        // Sidebar colapsable (SCRUM-144)
         const toggleBtn = document.getElementById('navMenuToggle');
-        const navCenter = document.getElementById('navCenter');
-        if (toggleBtn && navCenter) {
+        if (toggleBtn) {
             toggleBtn.addEventListener('click', () => {
-                navCenter.classList.toggle('open');
+                const isMobile = window.matchMedia('(max-width: 880px)').matches;
+                document.body.classList.toggle(isMobile ? 'sidebar-open' : 'sidebar-collapsed');
+                const isExpanded = isMobile
+                    ? document.body.classList.contains('sidebar-open')
+                    : !document.body.classList.contains('sidebar-collapsed');
+                toggleBtn.setAttribute('aria-expanded', String(isExpanded));
+                toggleBtn.setAttribute('aria-label', isExpanded ? 'Contraer menú' : 'Expandir menú');
             });
         }
 
