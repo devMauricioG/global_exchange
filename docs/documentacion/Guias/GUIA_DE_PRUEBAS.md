@@ -9,10 +9,21 @@ la seed, el flujo de cliente, cajero y kiosco, acceda al documento oficial:
 
 ### Resumen Rápido de Credenciales y Seeding
 
-Ejecutar en la raíz del proyecto:
-```bash
-python manage.py seed_data
-```
+Ejecutar dentro del contenedor `web` (recomendado si levantaste el proyecto con Docker):
+
+* **Desarrollo (`docker-compose.yml`):**
+  ```bash
+  docker compose exec web python manage.py seed_data
+  ```
+* **Producción (`deploy_prod.ps1` / `docker-compose.prod.yml`):**
+  > **Nota:** `deploy_prod.ps1` / `deploy_prod.sh` solo ejecutan `seed_operational_data` (catálogos seguros) y **no** crean usuarios de prueba. Si deseas cargar los datos de prueba en ese entorno, ejecuta:
+  ```bash
+  docker compose --env-file .env.prod -f docker-compose.prod.yml exec web python manage.py seed_data
+  ```
+* **Sin Docker (entorno virtual local activado):**
+  ```bash
+  python manage.py seed_data
+  ```
 
 **Contraseña unificada:** `Password123!`
 
